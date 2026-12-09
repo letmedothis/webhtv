@@ -6,23 +6,31 @@ import static fi.iki.elonen.NanoHTTPD.newFixedLengthResponse;
 
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
-import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Formatters;
+import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Path;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
+import java.nio.channels.Channels;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
 import java.util.zip.CRC32;
+import java.util.zip.ZipException;
 
 import fi.iki.elonen.NanoHTTPD.IHTTPSession;
 import fi.iki.elonen.NanoHTTPD.Response;
@@ -30,29 +38,66 @@ import fi.iki.elonen.NanoHTTPD.Response.Status;
 
 public class Local implements Process {
 
+    private final Supplier<File> root;
+    private final Supplier<File> cache;
+
+    public Local() {
+        this(Path::root, Path::cache);
+    }
+
+    Local(Supplier<File> root, Supplier<File> cache) {
+        this.root = root;
+        this.cache = cache;
+    }
+
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
-        return url.startsWith("/file") || url.startsWith("/upload") || url.startsWith("/newFolder") || url.startsWith("/delFolder") || url.startsWith("/delFile");
+        return isFileRequest(url) || switch (url) {
+            case "/upload", "/newFolder", "/delFolder", "/delFile" -> true;
+            default -> false;
+        };
     }
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
-        if (url.startsWith("/file")) return getFile(session.getHeaders(), session.getParms(), url);
-        if (url.startsWith("/upload")) return upload(session.getParms(), files);
-        if (url.startsWith("/newFolder")) return newFolder(session.getParms());
-        if (url.startsWith("/delFolder") || url.startsWith("/delFile")) return delete(session.getParms());
-        return null;
+        try {
+            LocalFiles storage = new LocalFiles(root.get());
+            Map<String, String> params = session.getParms();
+            if (isFileRequest(url)) {
+                File file;
+                synchronized (LocalFiles.FILE_OPEN_LOCK) {
+                    file = storage.resolve(url.substring(5));
+                    if (file.isFile()) return getFile(session.getHeaders(), params, file, getMimeTypeForFile(url));
+                    if (!file.isDirectory()) return Nano.error(Status.NOT_FOUND, "File not found");
+                }
+                return getFolder(file, storage.root());
+            }
+            String path = params.get("path");
+            switch (url) {
+                case "/upload" -> storage.upload(path, cache.get(), params, files);
+                case "/newFolder" -> storage.newFolder(path, params.get("name"));
+                case "/delFolder", "/delFile" -> storage.delete(path, url.equals("/delFolder"));
+                default -> {
+                    return Nano.error(Status.NOT_FOUND, "File operation not found");
+                }
+            }
+            return Nano.ok();
+        } catch (LocalFiles.RollbackException e) {
+            SpiderDebug.log("server", "File upload rollback incomplete: %s", e.getCause());
+            return Nano.error("File operation failed and could not be fully rolled back");
+        } catch (IllegalArgumentException | ZipException e) {
+            return Nano.error(Status.BAD_REQUEST, e.getMessage());
+        } catch (FileAlreadyExistsException e) {
+            return Nano.error(Status.CONFLICT, "File conflicts with an existing entry");
+        } catch (NoSuchFileException e) {
+            return Nano.error(Status.NOT_FOUND, "File or directory not found");
+        } catch (IOException e) {
+            return Nano.error("File operation failed");
+        }
     }
 
-    private Response getFile(Map<String, String> headers, Map<String, String> params, String path) {
-        try {
-            File file = Path.local(path.substring(5));
-            if (file.isDirectory()) return getFolder(file);
-            if (file.isFile()) return getFile(headers, params, file, getMimeTypeForFile(path));
-            throw new FileNotFoundException();
-        } catch (Exception e) {
-            return Nano.error(e.getMessage());
-        }
+    private boolean isFileRequest(String url) {
+        return url.equals("/file") || url.startsWith("/file/");
     }
 
     private Response getFile(Map<String, String> headers, Map<String, String> params, File file, String mime) throws IOException {
@@ -61,35 +106,11 @@ public class Local implements Process {
         return response;
     }
 
-    private Response upload(Map<String, String> params, Map<String, String> files) {
-        String path = params.get("path");
-        for (String k : files.keySet()) {
-            String fn = params.get(k);
-            File temp = new File(files.get(k));
-            if (fn.toLowerCase().endsWith(".zip")) FileUtil.zipDecompress(temp, Path.root(path));
-            else Path.copy(temp, Path.root(path, fn));
-        }
-        return Nano.ok();
-    }
-
-    private Response newFolder(Map<String, String> params) {
-        String path = params.get("path");
-        String name = params.get("name");
-        Path.root(path, name).mkdirs();
-        return Nano.ok();
-    }
-
-    private Response delete(Map<String, String> params) {
-        String path = params.get("path");
-        Path.clear(Path.root(path));
-        return Nano.ok();
-    }
-
-    private Response getFolder(File dir) {
-        File rootDir = Path.root();
+    private Response getFolder(File dir, File rootDir) {
         String rootPath = rootDir.getAbsolutePath();
         JsonArray files = new JsonArray();
         for (File file : Path.list(dir)) {
+            if (!LocalFiles.visible(file)) continue;
             JsonObject obj = new JsonObject();
             obj.addProperty("name", file.getName());
             obj.addProperty("path", relativeTo(file, rootPath));
@@ -113,14 +134,20 @@ public class Local implements Process {
         }
         HttpRange range = HttpRange.from(fileLen, headers, etag);
         if (!range.valid()) return createRangeNotSatisfiableResponse(fileLen);
-        FileInputStream fis = new FileInputStream(file);
-        skip(fis, range.start);
+        SeekableByteChannel channel = Files.newByteChannel(file.toPath(), Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
+        try {
+            channel.position(range.start);
+        } catch (IOException e) {
+            channel.close();
+            throw e;
+        }
+        InputStream input = Channels.newInputStream(channel);
         Response res;
         if (range.isPartial(fileLen)) {
-            res = newFixedLengthResponse(Status.PARTIAL_CONTENT, mime, fis, range.length);
+            res = newFixedLengthResponse(Status.PARTIAL_CONTENT, mime, input, range.length);
             res.addHeader("Content-Range", "bytes " + range.start + "-" + range.end + "/" + fileLen);
         } else {
-            res = newFixedLengthResponse(Status.OK, mime, fis, range.length);
+            res = newFixedLengthResponse(Status.OK, mime, input, range.length);
         }
         res.addHeader("Content-Length", String.valueOf(range.length));
         res.addHeader("Accept-Ranges", "bytes");
@@ -155,16 +182,6 @@ public class Local implements Process {
         Response res = newFixedLengthResponse(Status.RANGE_NOT_SATISFIABLE, MIME_PLAINTEXT, "");
         res.addHeader("Content-Range", "bytes */" + fileLen);
         return res;
-    }
-
-    private void skip(InputStream is, long bytesToSkip) throws IOException {
-        if (bytesToSkip <= 0) return;
-        long remaining = bytesToSkip;
-        while (remaining > 0) {
-            long skipped = is.skip(remaining);
-            if (skipped <= 0) throw new IOException("Failed to skip desired number of bytes");
-            remaining -= skipped;
-        }
     }
 
     private static String relativeTo(File file, String rootPath) {

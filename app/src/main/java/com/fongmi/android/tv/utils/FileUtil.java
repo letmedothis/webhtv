@@ -20,11 +20,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.URLConnection;
 import java.text.DecimalFormat;
-import java.util.Enumeration;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 public class FileUtil {
 
@@ -61,20 +58,6 @@ public class FileUtil {
         try (GZIPInputStream is = new GZIPInputStream(new BufferedInputStream(new FileInputStream(target))); BufferedOutputStream os = new BufferedOutputStream(new FileOutputStream(path))) {
             int read;
             while ((read = is.read(buffer)) != -1) os.write(buffer, 0, read);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    public static void zipDecompress(File target, File path) {
-        try (ZipFile zip = new ZipFile(target)) {
-            Enumeration<?> entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = (ZipEntry) entries.nextElement();
-                File out = new File(path, entry.getName());
-                if (entry.isDirectory()) out.mkdirs();
-                else Path.copy(zip.getInputStream(entry), out);
-            }
         } catch (Exception e) {
             e.printStackTrace();
         }
