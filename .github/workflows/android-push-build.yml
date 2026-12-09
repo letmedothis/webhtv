@@ -112,7 +112,8 @@ jobs:
           EXTRA_NOTES: ${{ inputs.extra_notes }}
         run: python3 .github/scripts/gen-push-release-notes.py
 
-      - name: Configure release signing (optional)
+      - name: Configure release signing
+        id: release-signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -122,16 +123,20 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -o pipefail
           KS_BASE64="${RELEASE_KEYSTORE_BASE64:-$KEYSTORE_BASE64}"
           STORE_PASSWORD="${RELEASE_STORE_PASSWORD:-$KEY_PASSWORD}"
           ALIAS="${RELEASE_KEY_ALIAS:-$KEY_ALIAS}"
           KEY_PASS="${RELEASE_KEY_PASSWORD:-$STORE_PASSWORD}"
           if [ -z "$KS_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$ALIAS" ]; then
-            echo "::warning title=Release signing not configured::未配置签名密钥，本次 dev APK 使用 debug 签名，无法覆盖安装正式版。"
-            exit 0
+            echo "::error title=Release signing not configured::Configure RELEASE_KEYSTORE_BASE64, RELEASE_KEY_ALIAS and RELEASE_STORE_PASSWORD in repository secrets before publishing dev APKs."
+            exit 1
           fi
           mkdir -p app/signing
           printf '%s' "$KS_BASE64" | base64 --decode > app/signing/release.jks
+          CERT_SHA256="$(STORE_PASSWORD="$STORE_PASSWORD" keytool -exportcert \
+            -keystore app/signing/release.jks -alias "$ALIAS" -storepass:env STORE_PASSWORD | sha256sum)"
+          echo "certificate_sha256=${CERT_SHA256%% *}" >> "$GITHUB_OUTPUT"
           {
             echo "storeFile=$GITHUB_WORKSPACE/app/signing/release.jks"
             echo "keyAlias=$ALIAS"
@@ -166,6 +171,22 @@ jobs:
           mkdir -p dist build
           cp Release/apk/*.apk dist/
           ls -lh dist/
+
+      - name: Verify release signer
+        env:
+          EXPECTED_CERT_SHA256: ${{ steps.release-signing.outputs.certificate_sha256 }}
+        run: |
+          set -o pipefail
+          [[ "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          for apk in dist/*.apk; do
+            CERT_SHA256="$("$APKSIGNER" verify --print-certs "$apk" |
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')"
+            if [[ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+              echo "::error title=Unexpected APK signer::$(basename "$apk") is not signed by the configured release certificate."
+              exit 1
+            fi
+          done
 
       - name: Generate update manifests
         env:
