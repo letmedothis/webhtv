@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net/http"
 	"os"
@@ -383,12 +384,18 @@ func claimDevice(w http.ResponseWriter, r *http.Request) error {
 	alias := str(body["alias"])
 
 	state.mu.Lock()
+	if state.bindCodes[code] != bind || time.Now().After(bind.ExpiresAt) {
+		state.mu.Unlock()
+		return httpErrorf(http.StatusNotFound, "Bind code expired")
+	}
+	device = state.devices[bind.DeviceID]
 	addGroupToDevice(device, group.GroupID)
 	device.Alias = firstNonEmpty(alias, device.Alias, device.Name)
 	device.UpdatedAt = nowMs()
 	state.devices[device.DeviceID] = device
 	state.linkDeviceLocked(group.GroupID, device.DeviceID)
 	delete(state.bindCodes, code)
+	snapshot := state.publicDeviceLocked(device)
 	state.mu.Unlock()
 
 	cmd := state.enqueueCommand(group.GroupID, device.DeviceID, "remote.profile.addGroup", map[string]any{
@@ -409,7 +416,7 @@ func claimDevice(w http.ResponseWriter, r *http.Request) error {
 		"grantId":        bind.GrantID,
 		"bindGrantToken": bind.BindGrantToken,
 		"commandId":      cmd.ID,
-		"device":         state.publicDevice(device),
+		"device":         snapshot,
 		"server":         capabilities(),
 	})
 }
@@ -441,7 +448,7 @@ func pollDevice(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := state.updateDeviceGroups(r, device, body); err != nil {
+	if err := state.updateDeviceGroups(r, device.DeviceID, body); err != nil {
 		return err
 	}
 	cmd := state.nextQueuedCommand(device.DeviceID)
@@ -491,11 +498,13 @@ func getCommand(w http.ResponseWriter, r *http.Request, commandID string) error 
 	}
 	commandID = cleanID(commandID)
 	state.mu.Lock()
-	cmd := state.commands[commandID]
-	state.mu.Unlock()
-	if cmd == nil || cmd.GroupID != group.GroupID {
+	stored := state.commands[commandID]
+	if stored == nil || stored.GroupID != group.GroupID {
+		state.mu.Unlock()
 		return httpErrorf(http.StatusNotFound, "Command not found")
 	}
+	cmd := *stored
+	state.mu.Unlock()
 	return writeJSON(w, http.StatusOK, map[string]any{"ok": true, "command": cmd, "server": capabilities()})
 }
 
@@ -567,8 +576,7 @@ func createSync(w http.ResponseWriter, r *http.Request) error {
 	}
 	state.mu.Lock()
 	state.syncs[syncID] = sync
-	state.mu.Unlock()
-	cmd := state.enqueueCommand(group.GroupID, source, "remoteSync.export", map[string]any{
+	cmd := state.enqueueCommandLocked(group.GroupID, source, "remoteSync.export", map[string]any{
 		"syncId":         syncID,
 		"targetDeviceId": target,
 		"options":        sync.Options,
@@ -577,10 +585,12 @@ func createSync(w http.ResponseWriter, r *http.Request) error {
 		"groupId":        group.GroupID,
 		"groupTokenHash": group.GroupTokenHash,
 	}, group.GroupTokenHash)
-	state.mu.Lock()
 	sync.ExportCommandID = cmd.ID
+	snapshot := sync.snapshotLocked()
+	commandID := cmd.ID
 	state.mu.Unlock()
-	return writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sync": sync, "exportCommandId": cmd.ID, "server": capabilities()})
+	state.deliverPending(source)
+	return writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sync": snapshot, "exportCommandId": commandID, "server": capabilities()})
 }
 
 func getSync(w http.ResponseWriter, r *http.Request, syncID string) error {
@@ -590,11 +600,20 @@ func getSync(w http.ResponseWriter, r *http.Request, syncID string) error {
 	}
 	state.mu.Lock()
 	sync := state.syncs[cleanID(syncID)]
-	state.mu.Unlock()
 	if sync == nil || sync.GroupID != group.GroupID {
+		state.mu.Unlock()
 		return httpErrorf(http.StatusNotFound, "Sync not found")
 	}
-	return writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sync": sync})
+	snapshot := sync.snapshotLocked()
+	state.mu.Unlock()
+	return writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sync": snapshot})
+}
+
+func (sync *syncTask) snapshotLocked() syncTask {
+	snapshot := *sync
+	// Each part record and each other map on a task is immutable once assigned.
+	snapshot.Parts = maps.Clone(sync.Parts)
+	return snapshot
 }
 
 func uploadSyncPart(w http.ResponseWriter, r *http.Request, syncID, part string) error {
@@ -631,6 +650,10 @@ func uploadSyncPart(w http.ResponseWriter, r *http.Request, syncID, part string)
 	key := "sync:" + sync.ID + ":" + part
 	now := nowMs()
 	state.mu.Lock()
+	if state.syncs[sync.ID] != sync {
+		state.mu.Unlock()
+		return httpErrorf(http.StatusNotFound, "Sync not found")
+	}
 	state.parts[key] = &syncPart{Bytes: bytes, ContentType: contentType, Size: int64(len(bytes)), UploadedAt: now}
 	sync.Parts[part] = map[string]any{"key": key, "size": len(bytes), "contentType": contentType, "uploadedAt": now}
 	sync.Status = "exporting"
@@ -649,11 +672,12 @@ func downloadSyncPart(w http.ResponseWriter, r *http.Request, syncID, part strin
 	if err != nil {
 		return err
 	}
-	sync, err := state.getSyncForDevice(cleanID(syncID), device.DeviceID)
+	state.mu.Lock()
+	sync, err := state.getSyncForDeviceLocked(cleanID(syncID), device.DeviceID)
 	if err != nil {
+		state.mu.Unlock()
 		return err
 	}
-	state.mu.Lock()
 	info := sync.Parts[part]
 	var stored *syncPart
 	if info != nil {
@@ -679,39 +703,40 @@ func exportComplete(w http.ResponseWriter, r *http.Request, syncID string) error
 	if err != nil {
 		return err
 	}
-	sync, err := state.getSyncForDevice(cleanID(syncID), device.DeviceID)
+	origin := serverOrigin(r)
+	state.mu.Lock()
+	sync, err := state.getSyncForDeviceLocked(cleanID(syncID), device.DeviceID)
 	if err != nil {
+		state.mu.Unlock()
 		return err
 	}
 	if sync.SourceDeviceID != device.DeviceID {
+		state.mu.Unlock()
 		return httpErrorf(http.StatusForbidden, "Only source device can finish export")
 	}
-	origin := serverOrigin(r)
-	downloads := map[string]any{}
-	state.mu.Lock()
 	sync.Status = "exported"
 	sync.ExportResult = body
 	sync.UpdatedAt = nowMs()
+	downloads := make(map[string]any, len(sync.Parts))
 	for part := range sync.Parts {
 		downloads[part] = origin + "/api/sync/" + sync.ID + "/part/" + part
 	}
-	state.syncs[sync.ID] = sync
-	state.mu.Unlock()
-	cmd := state.enqueueCommand(sync.GroupID, sync.TargetDeviceID, "remoteSync.restore", map[string]any{
+	cmd := state.enqueueCommandLocked(sync.GroupID, sync.TargetDeviceID, "remoteSync.restore", map[string]any{
 		"syncId":         sync.ID,
 		"sourceDeviceId": sync.SourceDeviceID,
 		"options":        sync.Options,
-		"parts":          sync.Parts,
+		"parts":          maps.Clone(sync.Parts),
 		"downloads":      downloads,
 		"completeUrl":    origin + "/api/sync/" + sync.ID + "/restore-complete",
 		"groupId":        sync.GroupID,
 		"groupTokenHash": sync.GroupTokenHash,
 	}, sync.GroupTokenHash)
-	state.mu.Lock()
-	sync.RestoreCommandID = cmd.ID
-	state.syncs[sync.ID] = sync
+	commandID := cmd.ID
+	sync.RestoreCommandID = commandID
+	targetDeviceID := sync.TargetDeviceID
 	state.mu.Unlock()
-	return writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restoreCommandId": cmd.ID, "server": capabilities()})
+	state.deliverPending(targetDeviceID)
+	return writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restoreCommandId": commandID, "server": capabilities()})
 }
 
 func restoreComplete(w http.ResponseWriter, r *http.Request, syncID string) error {
@@ -723,14 +748,16 @@ func restoreComplete(w http.ResponseWriter, r *http.Request, syncID string) erro
 	if err != nil {
 		return err
 	}
-	sync, err := state.getSyncForDevice(cleanID(syncID), device.DeviceID)
+	state.mu.Lock()
+	sync, err := state.getSyncForDeviceLocked(cleanID(syncID), device.DeviceID)
 	if err != nil {
+		state.mu.Unlock()
 		return err
 	}
 	if sync.TargetDeviceID != device.DeviceID {
+		state.mu.Unlock()
 		return httpErrorf(http.StatusForbidden, "Only target device can finish restore")
 	}
-	state.mu.Lock()
 	if boolVal(body["ok"], true) {
 		sync.Status = "done"
 	} else {
@@ -793,19 +820,18 @@ func (s *relayState) registerDevice(r *http.Request, body map[string]any) (*devi
 		return nil, "", err
 	}
 	now := nowMs()
-	s.mu.Lock()
-	existing := s.devices[deviceID]
 	groupIDs := map[string]bool{}
-	for _, id := range deviceGroupIDs(existing) {
-		groupIDs[id] = true
-	}
-	s.mu.Unlock()
 	for _, token := range readGroupTokens(nil, body) {
 		group, err := groupFromToken(r, token)
 		if err != nil {
 			return nil, "", err
 		}
 		groupIDs[group.GroupID] = true
+	}
+	s.mu.Lock()
+	existing := s.devices[deviceID]
+	for _, id := range deviceGroupIDs(existing) {
+		groupIDs[id] = true
 	}
 	ids := keys(groupIDs)
 	dev := &device{
@@ -827,13 +853,13 @@ func (s *relayState) registerDevice(r *http.Request, body map[string]any) (*devi
 	if len(ids) > 0 {
 		dev.GroupID = ids[0]
 	}
-	s.mu.Lock()
 	s.devices[deviceID] = dev
 	for _, id := range ids {
 		s.linkDeviceLocked(id, deviceID)
 	}
+	snapshot := *dev
 	s.mu.Unlock()
-	return dev, token, nil
+	return &snapshot, token, nil
 }
 
 func (s *relayState) requireDevice(r *http.Request, body map[string]any) (*device, error) {
@@ -863,11 +889,8 @@ func (s *relayState) requireDevice(r *http.Request, body map[string]any) (*devic
 	return dev, nil
 }
 
-func (s *relayState) updateDeviceGroups(r *http.Request, dev *device, body map[string]any) error {
+func (s *relayState) updateDeviceGroups(r *http.Request, deviceID string, body map[string]any) error {
 	groupIDs := map[string]bool{}
-	for _, id := range deviceGroupIDs(dev) {
-		groupIDs[id] = true
-	}
 	for _, token := range readGroupTokens(nil, body) {
 		group, err := groupFromToken(r, token)
 		if err != nil {
@@ -875,8 +898,12 @@ func (s *relayState) updateDeviceGroups(r *http.Request, dev *device, body map[s
 		}
 		groupIDs[group.GroupID] = true
 	}
-	ids := keys(groupIDs)
 	s.mu.Lock()
+	dev := s.devices[deviceID]
+	for _, id := range deviceGroupIDs(dev) {
+		groupIDs[id] = true
+	}
+	ids := keys(groupIDs)
 	dev.GroupIDs = ids
 	if len(ids) > 0 {
 		dev.GroupID = ids[0]
@@ -892,21 +919,33 @@ func (s *relayState) updateDeviceGroups(r *http.Request, dev *device, body map[s
 }
 
 func (s *relayState) enqueueCommand(groupID, targetDeviceID, commandType string, payload map[string]any, groupTokenHash string) *command {
+	s.mu.Lock()
+	cmd := s.enqueueCommandLocked(groupID, targetDeviceID, commandType, payload, groupTokenHash)
+	s.mu.Unlock()
+	s.deliverPending(targetDeviceID)
+	s.mu.Lock()
+	snapshot := *cmd
+	s.mu.Unlock()
+	return &snapshot
+}
+
+func (s *relayState) enqueueCommandLocked(groupID, targetDeviceID, commandType string, payload map[string]any, groupTokenHash string) *command {
 	if commandType == "" {
 		commandType = "unknown"
 	}
 	cmd := &command{ID: "cmd_" + randomID(20), GroupID: groupID, GroupTokenHash: groupTokenHash, TargetDeviceID: targetDeviceID, Type: commandType, Payload: payload, Status: "queued", CreatedAt: nowMs()}
-	s.mu.Lock()
 	s.commands[cmd.ID] = cmd
 	s.queues[targetDeviceID] = append(s.queues[targetDeviceID], cmd.ID)
-	s.mu.Unlock()
-	s.deliverPending(targetDeviceID)
 	return cmd
 }
 
 func (s *relayState) nextQueuedCommand(deviceID string) *command {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.nextQueuedCommandLocked(deviceID)
+}
+
+func (s *relayState) nextQueuedCommandLocked(deviceID string) *command {
 	queue := s.queues[deviceID]
 	for len(queue) > 0 {
 		id := queue[0]
@@ -919,7 +958,8 @@ func (s *relayState) nextQueuedCommand(deviceID string) *command {
 		cmd.DeliveredAt = nowMs()
 		s.commands[cmd.ID] = cmd
 		s.queues[deviceID] = queue
-		return cmd
+		snapshot := *cmd
+		return &snapshot
 	}
 	s.queues[deviceID] = queue
 	return nil
@@ -927,23 +967,18 @@ func (s *relayState) nextQueuedCommand(deviceID string) *command {
 
 func (s *relayState) deliverPending(deviceID string) {
 	for {
-		cmd := s.nextQueuedCommand(deviceID)
-		if cmd == nil {
-			return
-		}
 		s.mu.Lock()
 		clients := make([]*wsClient, 0, len(s.sockets[deviceID]))
 		for client := range s.sockets[deviceID] {
 			clients = append(clients, client)
 		}
-		s.mu.Unlock()
 		if len(clients) == 0 {
-			s.mu.Lock()
-			cmd.Status = "queued"
-			cmd.DeliveredAt = 0
-			s.commands[cmd.ID] = cmd
-			s.queues[deviceID] = append([]string{cmd.ID}, s.queues[deviceID]...)
 			s.mu.Unlock()
+			return
+		}
+		cmd := s.nextQueuedCommandLocked(deviceID)
+		s.mu.Unlock()
+		if cmd == nil {
 			return
 		}
 		sent := false
@@ -953,15 +988,23 @@ func (s *relayState) deliverPending(deviceID string) {
 			}
 		}
 		if !sent {
-			s.mu.Lock()
-			cmd.Status = "queued"
-			cmd.DeliveredAt = 0
-			s.commands[cmd.ID] = cmd
-			s.queues[deviceID] = append([]string{cmd.ID}, s.queues[deviceID]...)
-			s.mu.Unlock()
+			s.requeueUndelivered(cmd.ID)
 			return
 		}
 	}
+}
+
+func (s *relayState) requeueUndelivered(commandID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cmd := s.commands[commandID]
+	if cmd == nil || cmd.Status != "delivered" || expired(cmd.CreatedAt, commandTTL) {
+		return
+	}
+	cmd.Status = "queued"
+	cmd.DeliveredAt = 0
+	deviceID := cmd.TargetDeviceID
+	s.queues[deviceID] = append([]string{commandID}, s.queues[deviceID]...)
 }
 
 func (s *relayState) registerSocket(client *wsClient) {
@@ -1003,8 +1046,12 @@ func (s *relayState) requireTargetIfKnown(groupID, deviceID string) error {
 
 func (s *relayState) getSyncForDevice(syncID, deviceID string) (*syncTask, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.getSyncForDeviceLocked(syncID, deviceID)
+}
+
+func (s *relayState) getSyncForDeviceLocked(syncID, deviceID string) (*syncTask, error) {
 	sync := s.syncs[syncID]
-	s.mu.Unlock()
 	if sync == nil {
 		return nil, httpErrorf(http.StatusNotFound, "Sync not found")
 	}
@@ -1022,12 +1069,6 @@ func (s *relayState) linkDeviceLocked(groupID, deviceID string) {
 		s.groupDevices[groupID] = map[string]bool{}
 	}
 	s.groupDevices[groupID][deviceID] = true
-}
-
-func (s *relayState) publicDevice(dev *device) publicDevice {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.publicDeviceLocked(dev)
 }
 
 func (s *relayState) publicDeviceLocked(dev *device) publicDevice {
