@@ -270,7 +270,6 @@ public class Config {
     public void delete() {
         AppDatabase.get().getConfigDao().delete(getUrl(), getType());
         History.delete(getId());
-        Keep.delete(getId());
     }
 
     @NonNull
