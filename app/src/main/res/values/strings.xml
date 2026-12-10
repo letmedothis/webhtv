@@ -1245,9 +1245,11 @@
     <string name="debug_log_dialog_message">Debug log service is running.\n\nLAN URL:\n%1$s\n\nLocal URL:\n%2$s\n\nIf this TV has no browser, open the LAN URL from a computer or phone on the same network.</string>
     <string name="debug_log_open_browser">Open browser</string>
     <string name="debug_log_copy_url">Copy URL</string>
-    <string name="debug_log_no_browser">No browser app found. Use the LAN URL from another device.</string>
+    <string name="debug_log_local_access_message">Debug log service is running.\n\nThe log page only opens on this device. Copying keeps a one-time link that expires when the service stops.</string>
+    <string name="debug_log_no_browser">No browser app found. Open the log page from WebHTV on this device.</string>
     <string name="debug_log_url_copied">Debug log URL copied</string>
     <string name="manage_page_web">Web page</string>
+    <string name="manage_lan_address_unavailable">No LAN management address available yet. Open the page on this device first.</string>
     <string name="manage_page_dialog_message">Management page is running.\n\nLAN URL:\n%1$s\n\nLocal URL:\n%2$s\n\nKeep this page open while managing files or settings. The service stops automatically after the browser page is closed for a while, or you can stop it manually.</string>
     <string name="manage_page_open_browser">Open browser</string>
     <string name="manage_page_copy_url">Copy URL</string>

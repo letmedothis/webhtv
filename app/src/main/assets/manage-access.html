@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebHTV</title>
+<p id="status">请从 WebHTV 打开或复制管理链接。</p>
+<script>
+const fragment = new URLSearchParams(location.hash.slice(1));
+const grant = fragment.get('manage');
+if (grant) {
+    const page = location.pathname + location.search;
+    history.replaceState(null, '', page);
+    document.getElementById('status').textContent = '正在验证管理链接…';
+    fetch('/manage/auth', {
+        method: 'POST',
+        headers: { 'X-WebHTV-Grant': grant },
+        credentials: 'same-origin',
+        redirect: 'error',
+        cache: 'no-store'
+    }).then(response => {
+        if (!response.ok) throw new Error();
+        location.replace(page);
+    }).catch(() => {
+        document.getElementById('status').textContent = '链接无效或已过期，请从 WebHTV 重新打开或复制。';
+    });
+}
+</script>
+</html>

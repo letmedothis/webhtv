@@ -13,6 +13,7 @@ import androidx.fragment.app.FragmentActivity;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.server.ManageAccess;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.github.catvod.crawler.SpiderDebug;
@@ -30,9 +31,8 @@ public final class DebugLogDialog {
     public static void show(FragmentActivity activity) {
         Server.get().start();
         String localUrl = Server.get().getAddress("/debug/logs");
-        String lanUrl = Server.get().getAddress(false) + "/debug/logs";
-        SpiderDebug.log("debug", "logs service ready url=%s lan=%s", localUrl, lanUrl);
-        String message = activity.getString(R.string.debug_log_dialog_message, lanUrl, localUrl);
+        SpiderDebug.log("debug", "local logs service ready");
+        String message = activity.getString(R.string.debug_log_local_access_message);
         MaterialTextView content = new MaterialTextView(activity);
         content.setText(message);
         content.setTextColor(Color.parseColor("#5F6368"));
@@ -69,8 +69,15 @@ public final class DebugLogDialog {
         android.widget.Button stop = new android.widget.Button(activity); stop.setText("停止深度统计"); stop.setFocusable(true); panel.addView(stop);
         stop.setOnClickListener(v -> { com.github.catvod.crawler.diagnostics.DiagnosticCapture.stop("user-stopped"); Notify.show("深度统计已停止"); });
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity); scroll.addView(panel);
-        android.app.Dialog dialog = LightDialog.create(activity, activity.getString(R.string.setting_debug_log), scroll, activity.getString(R.string.debug_log_open_browser), v -> open(activity, localUrl), activity.getString(R.string.dialog_negative), null, activity.getString(R.string.debug_log_copy_url), v -> copy(activity, lanUrl));
+        android.app.Dialog dialog = LightDialog.create(activity, activity.getString(R.string.setting_debug_log), scroll,
+                activity.getString(R.string.debug_log_open_browser), v -> open(activity, logLink(localUrl)),
+                activity.getString(R.string.dialog_negative), null,
+                activity.getString(R.string.debug_log_copy_url), v -> copy(activity, logLink(localUrl)));
         dialog.show();
+    }
+
+    private static String logLink(String url) {
+        return ManageAccess.get().issueLink(url, ManageAccess.Scope.LOCAL_DEBUG);
     }
 
     private static void open(FragmentActivity activity, String url) {

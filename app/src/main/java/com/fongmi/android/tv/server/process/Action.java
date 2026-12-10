@@ -57,14 +57,14 @@ public class Action implements Process {
 
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
-        return url.startsWith("/action");
+        return url.equals("/action");
     }
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
         Map<String, String> params = session.getParms();
         String param = params.get("do");
-        SpiderDebug.log("action", "do=%s params=%s", param, params);
+        SpiderDebug.log("action", "do=%s", param);
         return TextUtils.isEmpty(param) ? Nano.ok() : doJob(param, params, files);
     }
 

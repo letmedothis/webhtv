@@ -1242,9 +1242,11 @@
     <string name="debug_log_dialog_message">调试日志服务已启动。\n\n局域网地址：\n%1$s\n\n本机地址：\n%2$s\n\n电视端没有浏览器也没关系，请在同一局域网的电脑或手机浏览器中打开局域网地址。</string>
     <string name="debug_log_open_browser">打开浏览器</string>
     <string name="debug_log_copy_url">复制地址</string>
-    <string name="debug_log_no_browser">未找到可打开网页的应用，请使用局域网地址访问</string>
+    <string name="debug_log_local_access_message">调试日志服务已启动。\n\n日志页仅能在本机打开，复制的是一次性链接，服务停止后失效。</string>
+    <string name="debug_log_no_browser">未找到可打开网页的应用，请从本机 WebHTV 打开日志页</string>
     <string name="debug_log_url_copied">调试日志地址已复制</string>
     <string name="manage_page_web">浏览器页面</string>
+    <string name="manage_lan_address_unavailable">局域网管理地址暂不可用，请先在本机打开管理页</string>
     <string name="manage_page_dialog_message">管理页面已启动。\n\n局域网地址：\n%1$s\n\n本机地址：\n%2$s\n\n管理文件或设置时请保持页面打开。浏览器页面关闭一段时间后服务会自动停止，也可以手动停止。</string>
     <string name="manage_page_open_browser">打开浏览器</string>
     <string name="manage_page_copy_url">复制地址</string>

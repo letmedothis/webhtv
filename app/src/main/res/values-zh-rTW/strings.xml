@@ -1226,9 +1226,11 @@
     <string name="debug_log_dialog_message">調試日誌服務已啟動。\n\n局域網地址：\n%1$s\n\n本機地址：\n%2$s\n\n電視端沒有瀏覽器也沒關係，請在同一局域網的電腦或手機瀏覽器中打開局域網地址。</string>
     <string name="debug_log_open_browser">打開瀏覽器</string>
     <string name="debug_log_copy_url">複製地址</string>
-    <string name="debug_log_no_browser">未找到可打開網頁的應用，請使用局域網地址訪問</string>
+    <string name="debug_log_local_access_message">調試日誌服務已啟動。\n\n日誌頁僅能在本機打開，複製的是一次性連結，服務停止後失效。</string>
+    <string name="debug_log_no_browser">未找到可打開網頁的應用，請從本機 WebHTV 打開日誌頁</string>
     <string name="debug_log_url_copied">調試日誌地址已複製</string>
     <string name="manage_page_web">瀏覽器頁面</string>
+    <string name="manage_lan_address_unavailable">局域網管理地址暫不可用，請先在本機打開管理頁</string>
     <string name="manage_page_dialog_message">管理頁面已啟動。\n\n局域網地址：\n%1$s\n\n本機地址：\n%2$s\n\n管理檔案或設定時請保持頁面打開。瀏覽器頁面關閉一段時間後服務會自動停止，也可以手動停止。</string>
     <string name="manage_page_open_browser">打開瀏覽器</string>
     <string name="manage_page_copy_url">複製地址</string>

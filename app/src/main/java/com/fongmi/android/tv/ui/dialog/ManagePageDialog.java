@@ -50,8 +50,14 @@ public final class ManagePageDialog {
         setScrollHeight(activity, binding.contentScroll, 0.34f, 300);
 
         Dialog dialog = LightDialog.create(activity, null, binding.getRoot(), 0.68f, 0.92f, 640);
-        binding.open.setOnClickListener(v -> open(activity, localUrl));
-        binding.copy.setOnClickListener(v -> copy(activity, lanUrl));
+        binding.open.setOnClickListener(v -> open(activity));
+        binding.copy.setOnClickListener(v -> {
+            try {
+                copy(activity, ManageService.managementLink(false));
+            } catch (IllegalArgumentException e) {
+                Notify.show(R.string.manage_lan_address_unavailable);
+            }
+        });
         binding.stop.setOnClickListener(v -> {
             ManageService.stop(activity);
             dialog.dismiss();
@@ -60,11 +66,12 @@ public final class ManagePageDialog {
         binding.open.requestFocus();
     }
 
-    private static void open(FragmentActivity activity, String url) {
+    private static void open(FragmentActivity activity) {
+        Runnable launch = () -> openBrowser(activity, ManageService.managementLink(true));
         if (ManageService.shouldOpenBackgroundPowerSettings(activity)) {
-            showBatteryDialog(activity, () -> openBrowser(activity, url));
+            showBatteryDialog(activity, launch);
         } else {
-            openBrowser(activity, url);
+            launch.run();
         }
     }
 

@@ -241,6 +241,8 @@ function hideLoading() { loadingCount = Math.max(0, loadingCount - 1); if (loadi
 function requestError(xhr, status, fallback) {
     if (status === 'timeout') return '请求超时，请确认 App 仍在前台或设备未被系统限制后台运行';
     if (status === 'abort') return '请求已取消';
+    if (xhr && xhr.status === 401) return '管理链接已失效，请从 WebHTV 重新打开管理页';
+    if (xhr && xhr.status === 403) return '该操作需要在本机 WebHTV 重新授权管理页';
     return xhr && xhr.responseText ? xhr.responseText : fallback;
 }
 

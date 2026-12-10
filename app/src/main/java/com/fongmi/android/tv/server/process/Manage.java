@@ -16,6 +16,7 @@ import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.server.ProtectedTransport;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.ManageService;
 import com.fongmi.android.tv.setting.CustomCspSetting;
@@ -164,12 +165,12 @@ public class Manage implements Process {
         JsonObject object = new JsonObject();
         object.addProperty("target", target == null ? "" : target);
         object.addProperty("time", System.currentTimeMillis());
-        if (TextUtils.isEmpty(target)) {
+        if (!isKnownDevice(target)) {
             object.addProperty("ok", false);
-            object.addProperty("message", "Missing target");
+            object.addProperty("message", "Device has not been discovered");
             return json(object);
         }
-        try (okhttp3.Response response = OkHttp.client(1200).newCall(new Request.Builder().url(target.replaceAll("/+$", "") + "/device").build()).execute()) {
+        try (okhttp3.Response response = ProtectedTransport.client(1200).newCall(new Request.Builder().url(target.replaceAll("/+$", "") + "/device").build()).execute()) {
             ResponseBody body = response.body();
             String text = body == null ? "" : body.string();
             object.addProperty("ok", response.isSuccessful() && !TextUtils.isEmpty(text));
@@ -182,6 +183,18 @@ public class Manage implements Process {
         return json(object);
     }
 
+    private static boolean allowsTarget(String target) {
+        return ProtectedTransport.isHttps(target) || isKnownDevice(target);
+    }
+
+    private static boolean isKnownDevice(String target) {
+        if (TextUtils.isEmpty(target)) return false;
+        for (Device device : Device.getAll()) {
+            if (device.isApp() && target.equals(device.getIp())) return true;
+        }
+        return false;
+    }
+
     private Response forward(IHTTPSession session, String url) throws IOException {
         return forwardTo(session, url);
     }
@@ -189,9 +202,14 @@ public class Manage implements Process {
     private Response forwardTo(IHTTPSession session, String url) throws IOException {
         String target = session.getParms().get("target");
         if (TextUtils.isEmpty(target)) return null;
+        if ("/action".equals(url)) {
+            if (!isKnownDevice(target)) return Nano.error(Status.BAD_REQUEST, "Device has not been discovered");
+        } else if (!allowsTarget(target)) {
+            return httpsRequired();
+        }
         String remote = target.replaceAll("/+$", "") + url;
         FormBody body = buildForwardBody(session.getParms());
-        try (okhttp3.Response response = OkHttp.client(5000).newCall(new Request.Builder().url(remote).post(body).build()).execute()) {
+        try (okhttp3.Response response = ProtectedTransport.client(5000).newCall(new Request.Builder().url(remote).post(body).build()).execute()) {
             ResponseBody responseBody = response.body();
             String text = responseBody == null ? "" : responseBody.string();
             Status status = response.isSuccessful() ? Status.OK : Status.lookup(response.code());
@@ -200,10 +218,13 @@ public class Manage implements Process {
     }
 
     private Response action(IHTTPSession session) throws IOException {
-        Response forwarded = forwardTo(session, "/action");
-        if (forwarded != null) return forwarded;
         Map<String, String> params = session.getParms();
         String action = params.get("do");
+        if (!"search".equals(action) && !"push".equals(action)) {
+            return Nano.error(Status.BAD_REQUEST, "Unsupported playback command");
+        }
+        Response forwarded = forwardTo(session, "/action");
+        if (forwarded != null) return forwarded;
         if ("search".equals(action)) {
             String word = params.get("word");
             if (!TextUtils.isEmpty(word)) ServerEvent.search(word);
@@ -220,9 +241,10 @@ public class Manage implements Process {
     private Response remoteFile(Map<String, String> params) throws IOException {
         String target = params.get("target");
         if (TextUtils.isEmpty(target)) return Nano.error(Status.BAD_REQUEST, "Missing target");
+        if (!allowsTarget(target)) return httpsRequired();
         String path = params.getOrDefault("path", "");
         String remote = target.replaceAll("/+$", "") + "/file" + encodePath(path) + (bool(params.get("download"), false) ? "?download=1" : "");
-        okhttp3.Response response = OkHttp.client(30000).newCall(new Request.Builder().url(remote).build()).execute();
+        okhttp3.Response response = ProtectedTransport.client(30000).newCall(new Request.Builder().url(remote).build()).execute();
         ResponseBody responseBody = response.body();
         if (responseBody == null) return NanoHTTPD.newFixedLengthResponse(Status.INTERNAL_ERROR, "text/plain; charset=utf-8", "Empty response");
         Status status = response.isSuccessful() ? Status.OK : Status.lookup(response.code());
@@ -245,6 +267,7 @@ public class Manage implements Process {
     private Response remoteUpload(Map<String, String> params, Map<String, String> files) throws IOException {
         String target = params.get("target");
         if (TextUtils.isEmpty(target)) return Nano.error(Status.BAD_REQUEST, "Missing target");
+        if (!allowsTarget(target)) return httpsRequired();
         MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM);
         body.addFormDataPart("path", params.getOrDefault("path", ""));
         for (String key : files.keySet()) {
@@ -253,7 +276,7 @@ public class Manage implements Process {
             body.addFormDataPart(key, name, RequestBody.create(MediaType.parse("application/octet-stream"), temp));
         }
         String remote = target.replaceAll("/+$", "") + "/upload";
-        try (okhttp3.Response response = OkHttp.client(30000).newCall(new Request.Builder().url(remote).post(body.build()).build()).execute()) {
+        try (okhttp3.Response response = ProtectedTransport.client(30000).newCall(new Request.Builder().url(remote).post(body.build()).build()).execute()) {
             ResponseBody responseBody = response.body();
             String text = responseBody == null ? "" : responseBody.string();
             Status status = response.isSuccessful() ? Status.OK : Status.lookup(response.code());
@@ -264,9 +287,10 @@ public class Manage implements Process {
     private Response remoteArchive(Map<String, String> params) throws IOException {
         String target = params.get("target");
         if (TextUtils.isEmpty(target)) return Nano.error(Status.BAD_REQUEST, "Missing target");
+        if (!allowsTarget(target)) return httpsRequired();
         String remote = target.replaceAll("/+$", "") + "/manage/file/archive";
         FormBody body = buildForwardBody(params);
-        okhttp3.Response response = OkHttp.client(60000).newCall(new Request.Builder().url(remote).post(body).build()).execute();
+        okhttp3.Response response = ProtectedTransport.client(60000).newCall(new Request.Builder().url(remote).post(body).build()).execute();
         ResponseBody responseBody = response.body();
         if (responseBody == null) return NanoHTTPD.newFixedLengthResponse(Status.INTERNAL_ERROR, "text/plain; charset=utf-8", "Empty response");
         Status status = response.isSuccessful() ? Status.OK : Status.lookup(response.code());
@@ -551,6 +575,7 @@ public class Manage implements Process {
     private Response syncStart(Map<String, String> params) throws IOException {
         String device = params.get("device");
         if (TextUtils.isEmpty(device)) return Nano.error(Status.BAD_REQUEST, "Missing device");
+        if (!allowsTarget(device)) return httpsRequired();
         String direction = params.getOrDefault("mode", "push");
         boolean pull = "pull".equalsIgnoreCase(direction) || "2".equals(direction);
         SyncOptions options = SyncOptions.objectFrom(params.get("options"));
@@ -565,7 +590,7 @@ public class Manage implements Process {
             RequestBody body = buildSyncBody(pull, options, archive, mpvArchive, loginArchive);
             String remote = device.replaceAll("/+$", "") + "/action?do=sync&mode=" + (pull ? "2" : "1") + "&type=backup";
             SpiderDebug.log("sync", "manage start direction=%s device=%s options=%s archive=%s", pull ? "pull" : "push", device, options, archive == null ? "none" : archive.getFile().getAbsolutePath());
-            try (okhttp3.Response response = OkHttp.client(Constant.TIMEOUT_SYNC_TRANSFER).newCall(new Request.Builder().url(remote).post(body).build()).execute()) {
+            try (okhttp3.Response response = ProtectedTransport.client(Constant.TIMEOUT_SYNC_TRANSFER).newCall(new Request.Builder().url(remote).post(body).build()).execute()) {
                 if (!response.isSuccessful()) {
                     ResponseBody responseBody = response.body();
                     String text = responseBody == null ? response.message() : responseBody.string();
@@ -597,6 +622,10 @@ public class Manage implements Process {
             if (mpvArchive != null) mpvArchive.delete();
             if (loginArchive != null) loginArchive.delete();
         }
+    }
+
+    private Response httpsRequired() {
+        return Nano.error(Status.FORBIDDEN, "Remote management requires trusted HTTPS or a discovered device.");
     }
 
     private RequestBody buildSyncBody(boolean pull, SyncOptions options, SyncFiles.Archive archive, MpvConfigSync.Archive mpvArchive, LoginStateSync.Archive loginArchive) {

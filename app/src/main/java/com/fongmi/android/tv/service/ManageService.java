@@ -24,6 +24,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.server.ManageAccess;
 import com.fongmi.android.tv.utils.Notify;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Util;
@@ -67,6 +68,7 @@ public class ManageService extends Service {
     }
 
     public static void stop(Context context) {
+        ManageAccess.get().revokeManagement();
         context.stopService(new Intent(context, ManageService.class));
     }
 
@@ -90,6 +92,11 @@ public class ManageService extends Service {
 
     public static String getLanUrl() {
         return Server.get().getAddress(false) + PATH;
+    }
+
+    public static String managementLink(boolean local) {
+        return ManageAccess.get().issueLink(local ? getLocalUrl() : getLanUrl(),
+                local ? ManageAccess.Scope.LOCAL_MANAGE : ManageAccess.Scope.LAN_MANAGE);
     }
 
     public static long getLastAccess() {
@@ -205,6 +212,7 @@ public class ManageService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        ManageAccess.get().revokeManagement();
         backgroundPowerGuided = false;
         App.removeCallbacks(checker);
         releaseLocks();
@@ -380,7 +388,7 @@ public class ManageService extends Service {
         return new NotificationCompat.Builder(this, Notify.DEFAULT)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(getString(R.string.manage_page_notification_title))
-                .setContentText(getLanUrl())
+                .setContentText(getLocalUrl())
                 .setContentIntent(openIntent())
                 .setOngoing(true)
                 .setSilent(true)
@@ -389,7 +397,7 @@ public class ManageService extends Service {
     }
 
     private PendingIntent openIntent() {
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(getLanUrl())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(managementLink(true))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
