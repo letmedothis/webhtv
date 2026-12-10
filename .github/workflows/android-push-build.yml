@@ -192,7 +192,7 @@ jobs:
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           for apk in dist/*.apk; do
             OUT="$("$APKSIGNER" verify --print-certs "$apk" 2>&1 || true)"
-            CERT_SHA256="$(printf '%s\n' "$OUT" | awk '/Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF; exit }')"
+            CERT_SHA256="$(printf '%s\n' "$OUT" | awk '/certificate SHA-256 digest:/ { print $NF; exit }')"
             if [[ -z "$CERT_SHA256" ]]; then
               echo "::error title=Unreadable APK signer::$(basename "$apk") apksigner output: $(printf '%s' "$OUT" | head -c 300 | tr '\n' ' ')"
               exit 1
