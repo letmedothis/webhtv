@@ -144,6 +144,7 @@ jobs:
             echo "keyPassword=$KEY_PASS"
           } > local.properties
           echo "Release signing configured"
+          echo "::notice title=Release signing configured::alias=${ALIAS} cert=${CERT_SHA256%% *} store=$GITHUB_WORKSPACE/app/signing/release.jks"
 
       - name: Build APKs
         env:
@@ -164,6 +165,11 @@ jobs:
             :app:assembleLeanbackArmeabi_v7aRelease \
             $FAST_ARGS \
             --no-daemon
+          echo "::notice title=Release build outputs::$(ls -1 Release/apk/*.apk 2>/dev/null | wc -l) apk(s)"
+          SIGNING_REPORT="$(./gradlew :app:signingReport 2>/dev/null |
+            sed -n '/Variant: leanbackArm64_v8aRelease$/,/^----------$/p' |
+            tr '\n' ' ' | tr -s ' ')"
+          echo "::notice title=Signing report::${SIGNING_REPORT}"
 
       - name: Collect artifacts
         run: |
@@ -177,16 +183,21 @@ jobs:
           EXPECTED_CERT_SHA256: ${{ steps.release-signing.outputs.certificate_sha256 }}
         run: |
           set -o pipefail
-          [[ "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Signing digest unavailable::The keystore step produced '$EXPECTED_CERT_SHA256' instead of a certificate digest."
+            exit 1
+          fi
+          echo "::notice title=Expected signer::${EXPECTED_CERT_SHA256}"
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           for apk in dist/*.apk; do
             CERT_SHA256="$("$APKSIGNER" verify --print-certs "$apk" |
               awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')"
             if [[ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
-              echo "::error title=Unexpected APK signer::$(basename "$apk") is not signed by the configured release certificate."
+              echo "::error title=Unexpected APK signer::$(basename "$apk") actual=$CERT_SHA256 expected=$EXPECTED_CERT_SHA256"
               exit 1
             fi
           done
+          echo "::notice title=Release signer verified::$(ls -1 dist/*.apk | wc -l) apk(s) signed by $EXPECTED_CERT_SHA256"
 
       - name: Generate update manifests
         env:
