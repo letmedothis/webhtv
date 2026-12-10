@@ -188,10 +188,15 @@ jobs:
             exit 1
           fi
           echo "::notice title=Expected signer::${EXPECTED_CERT_SHA256}"
+          echo "::notice title=Build tools::$(ls -1 "$ANDROID_HOME/build-tools" | tr '\n' ' ')"
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           for apk in dist/*.apk; do
-            CERT_SHA256="$("$APKSIGNER" verify --print-certs "$apk" |
-              awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')"
+            OUT="$("$APKSIGNER" verify --print-certs "$apk" 2>&1 || true)"
+            CERT_SHA256="$(printf '%s\n' "$OUT" | awk '/Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF; exit }')"
+            if [[ -z "$CERT_SHA256" ]]; then
+              echo "::error title=Unreadable APK signer::$(basename "$apk") apksigner output: $(printf '%s' "$OUT" | head -c 300 | tr '\n' ' ')"
+              exit 1
+            fi
             if [[ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
               echo "::error title=Unexpected APK signer::$(basename "$apk") actual=$CERT_SHA256 expected=$EXPECTED_CERT_SHA256"
               exit 1
