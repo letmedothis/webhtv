@@ -56,8 +56,6 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 public abstract class PlaybackActivity extends BaseActivity implements MediaController.Listener, Player.Listener, ServiceConnection {
 
-    private static final String SIZE_TAG = "MPV_SIZE";
-
     private ListenableFuture<MediaController> mControllerFuture;
     private MediaController mController;
     private PlaybackService mService;
@@ -488,6 +486,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private void logSurfaceState(String step) {
+        // the diagnostic string is built purely for logging; skip all of it when disabled
+        if (!SpiderDebug.isEnabled()) return;
         PlayerView view = getExoView();
         if (view == null) return;
         View surface = view.getVideoSurfaceView();
@@ -508,8 +508,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
                 + " holder=" + surfaceHolderSize(surface)
                 + " rotation=" + (getDisplay() == null ? -1 : getDisplay().getRotation())
                 + " orientation=" + getResources().getConfiguration().orientation;
-        Log.d(SIZE_TAG, message);
-        if (SpiderDebug.isEnabled()) SpiderDebug.log("surface-size", "%s", message);
+        SpiderDebug.log("surface-size", "%s", message);
     }
 
     private static String viewSize(View view) {

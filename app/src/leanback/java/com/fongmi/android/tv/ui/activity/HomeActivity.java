@@ -69,6 +69,7 @@ import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.UrlUtil;
@@ -106,6 +107,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private TypeAdapter mTypeAdapter;
     private HomeWebController mWeb;
     private WebView mHomeWeb;
+    private int historySeq;
     private Result mResult;
     private Result mHomeResult;
     private Clock mClock;
@@ -475,7 +477,18 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void getHistory(boolean renew) {
-        List<History> items = History.get();
+        // Room read off the main thread; adapter mutations stay on it, newest request wins
+        int seq = ++historySeq;
+        Task.execute(() -> {
+            List<History> items = History.get();
+            App.post(() -> {
+                if (seq != historySeq) return;
+                applyHistory(renew, items);
+            });
+        });
+    }
+
+    private void applyHistory(boolean renew, List<History> items) {
         int historyIndex = getHistoryIndex();
         int recommendIndex = getRecommendIndex();
         boolean exist = recommendIndex - historyIndex == 2;

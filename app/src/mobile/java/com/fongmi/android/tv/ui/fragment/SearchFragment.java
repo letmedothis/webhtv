@@ -64,6 +64,8 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
     private List<Word.Data> mIqiyiWords = new ArrayList<>();
     private List<Word.Data> mTencentWords = new ArrayList<>();
     private int mSuggestSeq;
+    /** Debounced so each keystroke does not fire two network calls. */
+    private final Runnable suggestRunnable = () -> getWord(getKeyword());
 
     public static SearchFragment newInstance(String keyword) {
         return newInstance(keyword, null);
@@ -158,7 +160,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
             @Override
             public void afterTextChanged(Editable s) {
                 requireActivity().invalidateOptionsMenu();
-                getWord(s.toString());
+                App.post(suggestRunnable, 300);
             }
         });
         getParentFragmentManager().setFragmentResultListener("result", getViewLifecycleOwner(), (requestKey, bundle) -> {

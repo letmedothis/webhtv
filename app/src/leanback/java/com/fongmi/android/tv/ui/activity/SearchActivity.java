@@ -56,6 +56,8 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     private List<Word.Data> mIqiyiWords = new ArrayList<>();
     private List<Word.Data> mTencentWords = new ArrayList<>();
     private int mSuggestSeq;
+    /** Debounced so each keystroke does not fire two network calls. */
+    private final Runnable suggestRunnable = () -> getWord(getKeyword());
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, SearchActivity.class));
@@ -129,7 +131,7 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
         mBinding.keyword.addTextChangedListener(new CustomTextListener() {
             @Override
             public void afterTextChanged(Editable s) {
-                getWord(s.toString());
+                App.post(suggestRunnable, 300);
             }
         });
         mBinding.mic.setOnClickListener(v -> mBinding.mic.start());

@@ -27,9 +27,13 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ViewWallBinding;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.FileUtil;
+import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.crawler.SpiderDebug;
+
+import androidx.collection.LruCache;
 
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
@@ -48,6 +52,8 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
     private static final int TYPE_RES = 0;
     private static final int TYPE_GIF = 1;
     private static final int TYPE_VIDEO = 2;
+    /** Palette extraction per wall file; key includes lastModified so a new wall invalidates. */
+    private static final LruCache<String, Integer> PALETTE_CACHE = new LruCache<>(8);
     private ViewWallBinding binding;
     private GifDrawable drawable;
     private PlayerView video;
@@ -55,6 +61,7 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
     private final Runnable refreshRunnable = this::refresh;
     private boolean observerAdded;
     private boolean motionEnabled = true;
+    private long refreshSeq;
 
     public CustomWallView(@NonNull Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
@@ -98,10 +105,46 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
     private void refresh() {
         if (!isReady()) return;
         long start = System.currentTimeMillis();
+        long seq = ++refreshSeq;
         stop();
-        load();
-        theme();
-        SpiderDebug.log("startup", "wall refresh cost=%sms", System.currentTimeMillis() - start);
+        int wall = Setting.getWall();
+        int type = Setting.getWallType();
+        boolean cheap = isBuiltInColor(wall, type) || isBuiltInDesign(wall, type) || isGreen(wall, type)
+                || (motionEnabled && type == TYPE_VIDEO);
+        if (cheap) {
+            load();
+            theme();
+            SpiderDebug.log("startup", "wall refresh cost=%sms", System.currentTimeMillis() - start);
+            return;
+        }
+        // GIF and wall-cache bitmaps are megabytes of decode; keep them off the UI thread
+        Task.execute(() -> {
+            Drawable decoded = motionEnabled && type == TYPE_GIF ? gifOrCache(FileUtil.getWall(wall)) : cache();
+            int color = getWallColor();
+            App.post(() -> {
+                if (seq != refreshSeq || !isReady()) return;
+                applyDecoded(wall, type, decoded);
+                applyTheme(color);
+                SpiderDebug.log("startup", "wall refresh cost=%sms", System.currentTimeMillis() - start);
+            });
+        });
+    }
+
+    private Drawable gifOrCache(File file) {
+        Drawable gif = gif(file);
+        return gif != null ? gif : cache();
+    }
+
+    private void applyDecoded(int wall, int type, Drawable decoded) {
+        if (motionEnabled && type == TYPE_GIF) {
+            if (decoded instanceof GifDrawable) {
+                drawable = (GifDrawable) decoded;
+                binding.image.setImageDrawable(decoded);
+            } else loadImage();
+            return;
+        }
+        if (decoded != null) binding.image.setImageDrawable(decoded);
+        else loadPlaceholder();
     }
 
     private boolean isReady() {
@@ -136,7 +179,14 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
     }
 
     private void theme() {
-        int newColor = getWallColor();
+        // palette extraction decodes the wall bitmap; keep it off the UI thread
+        Task.execute(() -> {
+            int newColor = getWallColor();
+            App.post(() -> applyTheme(newColor));
+        });
+    }
+
+    private void applyTheme(int newColor) {
         int oldColor = Setting.getWallColor();
         if (newColor == oldColor) return;
         Setting.putWallColor(newColor);
@@ -298,11 +348,16 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
     }
 
     private int paletteColor(File file) {
+        String cacheKey = file.getAbsolutePath() + ":" + file.lastModified();
+        Integer cached = PALETTE_CACHE.get(cacheKey);
+        if (cached != null) return cached;
         Bitmap bitmap = decodeBitmap(file);
         if (bitmap == null) return DEFAULT_WALL_COLOR;
         Palette palette = Palette.from(bitmap).maximumColorCount(8).generate();
         bitmap.recycle();
-        return swatchColor(palette);
+        int color = swatchColor(palette);
+        PALETTE_CACHE.put(cacheKey, color);
+        return color;
     }
 
     private Bitmap decodeBitmap(File file) {
