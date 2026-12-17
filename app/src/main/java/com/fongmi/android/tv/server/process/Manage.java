@@ -16,6 +16,7 @@ import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.server.PeerTokens;
 import com.fongmi.android.tv.server.ProtectedTransport;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.ManageService;
@@ -209,7 +210,9 @@ public class Manage implements Process {
         }
         String remote = target.replaceAll("/+$", "") + url;
         FormBody body = buildForwardBody(session.getParms());
-        try (okhttp3.Response response = ProtectedTransport.client(5000).newCall(new Request.Builder().url(remote).post(body).build()).execute()) {
+        Request.Builder forward = new Request.Builder().url(remote).post(body);
+        PeerTokens.attach(forward, remote);
+        try (okhttp3.Response response = ProtectedTransport.client(5000).newCall(forward.build()).execute()) {
             ResponseBody responseBody = response.body();
             String text = responseBody == null ? "" : responseBody.string();
             Status status = response.isSuccessful() ? Status.OK : Status.lookup(response.code());
@@ -276,7 +279,9 @@ public class Manage implements Process {
             body.addFormDataPart(key, name, RequestBody.create(MediaType.parse("application/octet-stream"), temp));
         }
         String remote = target.replaceAll("/+$", "") + "/upload";
-        try (okhttp3.Response response = ProtectedTransport.client(30000).newCall(new Request.Builder().url(remote).post(body.build()).build()).execute()) {
+        Request.Builder upload = new Request.Builder().url(remote).post(body.build());
+        PeerTokens.attach(upload, remote);
+        try (okhttp3.Response response = ProtectedTransport.client(30000).newCall(upload.build()).execute()) {
             ResponseBody responseBody = response.body();
             String text = responseBody == null ? "" : responseBody.string();
             Status status = response.isSuccessful() ? Status.OK : Status.lookup(response.code());
@@ -290,7 +295,9 @@ public class Manage implements Process {
         if (!allowsTarget(target)) return httpsRequired();
         String remote = target.replaceAll("/+$", "") + "/manage/file/archive";
         FormBody body = buildForwardBody(params);
-        okhttp3.Response response = ProtectedTransport.client(60000).newCall(new Request.Builder().url(remote).post(body).build()).execute();
+        Request.Builder archive = new Request.Builder().url(remote).post(body);
+        PeerTokens.attach(archive, remote);
+        okhttp3.Response response = ProtectedTransport.client(60000).newCall(archive.build()).execute();
         ResponseBody responseBody = response.body();
         if (responseBody == null) return NanoHTTPD.newFixedLengthResponse(Status.INTERNAL_ERROR, "text/plain; charset=utf-8", "Empty response");
         Status status = response.isSuccessful() ? Status.OK : Status.lookup(response.code());

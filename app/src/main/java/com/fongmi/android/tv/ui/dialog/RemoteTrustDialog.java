@@ -45,6 +45,7 @@ import com.fongmi.android.tv.remote.RemoteConfigSiteParser;
 import com.fongmi.android.tv.remote.RemoteModels.BindCodeResponse;
 import com.fongmi.android.tv.remote.RemoteModels.ClaimResponse;
 import com.fongmi.android.tv.remote.RemoteModels.CommandDetailResponse;
+import com.fongmi.android.tv.server.PeerTokens;
 import com.fongmi.android.tv.remote.RemoteModels.CommandResponse;
 import com.fongmi.android.tv.remote.RemoteModels.DevicesResponse;
 import com.fongmi.android.tv.remote.RemoteModels.RemoteBindGrant;
@@ -500,9 +501,11 @@ public final class RemoteTrustDialog {
         Task.execute(() -> {
             try {
                 FormBody body = new FormBody.Builder().add("serverUrl", serverUrl).build();
-                Request request = new Request.Builder().url(setupUrl).post(body).build();
+                Request request = new Request.Builder().url(setupUrl).header(PeerTokens.HEADER, PeerTokens.local()).post(body).build();
                 try (okhttp3.Response response = OkHttp.client(5000).newCall(request).execute()) {
                     if (!response.isSuccessful()) throw new IllegalStateException("HTTP " + response.code());
+                    String peer = response.header(PeerTokens.HEADER);
+                    if (!TextUtils.isEmpty(peer)) PeerTokens.remember(setupUrl, peer);
                 }
                 App.post(() -> {
                     setWindowBusy(activity, false);
@@ -2965,7 +2968,7 @@ public final class RemoteTrustDialog {
 
     private static void showServerQr(FragmentActivity activity, Binding binding) {
         Server.get().start();
-        String server = Server.get().getAddress(false) + "/remote/trust/setup";
+        String server = Server.get().getAddress(false) + "/remote/trust/setup?p=" + PeerTokens.local();
         DialogRemoteTrustQrBinding dialogBinding = DialogRemoteTrustQrBinding.inflate(LayoutInflater.from(activity));
         dialogBinding.image.setImageBitmap(QRCode.getLightBitmap(server, 220, 1));
         dialogBinding.value.setText(server);

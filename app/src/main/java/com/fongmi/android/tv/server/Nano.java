@@ -88,7 +88,10 @@ public class Nano extends NanoHTTPD {
         boolean action = "/action".equals(url);
         ManageAccess.Requirement requirement = action ? ManageAccess.Requirement.LOCAL : ManageAccess.requirement(url);
         Response.Status denied = access.denied(session, requirement);
-        if (denied != null && requirement == ManageAccess.Requirement.LOCAL && ManageAccess.legacyDeviceRequest(session)) denied = null;
+        if (denied != null && requirement == ManageAccess.Requirement.LOCAL) {
+            boolean legacy = ManageAccess.legacyDeviceRequest(session) && legacyAllowed(url, session.getMethod());
+            if (legacy || PeerTokens.authorized(session)) denied = null;
+        }
         if (denied != null && !(action && mayParsePlaybackAction(session))) {
             if (denied == Response.Status.UNAUTHORIZED && session.getMethod() == Method.GET && isManagementPage(url)) {
                 return privateResponse(getAssets(AUTH_PAGE));
@@ -111,6 +114,16 @@ public class Nano extends NanoHTTPD {
         }
         Response response = getAssets(url.substring(1));
         return requirement == ManageAccess.Requirement.PUBLIC ? response : privateResponse(response);
+    }
+
+    /**
+     * Legacy exemption whitelist for requests without browser fetch metadata:
+     * device-to-device actions (sync, APK push, playback, file open) and read-only
+     * local file access. Everything else now requires a session or pairing token.
+     */
+    static boolean legacyAllowed(String url, Method method) {
+        if ("/action".equals(url)) return true;
+        return method == Method.GET && url.startsWith("/file");
     }
 
     private boolean mayParsePlaybackAction(IHTTPSession session) {

@@ -102,7 +102,7 @@ public final class ManageAccess {
         return switch (path) {
             case "/m", "/manage.html", "/manage/session", "/manage/devices", "/manage/action",
                  "/manage/remote/ping" -> Requirement.MANAGE;
-            case "/file", "/upload", "/newFolder", "/delFolder", "/delFile", "/remote/trust/setup" -> Requirement.LOCAL;
+            case "/file", "/upload", "/newFolder", "/delFolder", "/delFile" -> Requirement.LOCAL;
             default -> {
                 if (path.startsWith("/manage/") || path.startsWith("/file/")) yield Requirement.LOCAL;
                 if (path.startsWith("/debug/")) yield Requirement.DEBUG;
@@ -113,8 +113,9 @@ public final class ManageAccess {
 
     /**
      * Requests from another device's app or from automation tools carry no browser
-     * fetch metadata. They keep the pre-existing local-file and playback behavior and
-     * are recorded as the accepted residual risk of this stage.
+     * fetch metadata. {@code Nano} keeps that behavior only for the narrowed whitelist
+     * (device actions and read-only file access) plus paired-peer tokens; writes to
+     * remote files now require either a session or a pairing token.
      */
     static boolean legacyDeviceRequest(IHTTPSession request) {
         Map<String, String> headers = request.getHeaders();

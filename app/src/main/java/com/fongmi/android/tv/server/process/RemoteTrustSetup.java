@@ -8,6 +8,7 @@ import com.fongmi.android.tv.remote.RemoteModels.ServerCapabilities;
 import com.fongmi.android.tv.remote.RemoteModels.RemoteProfile;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.remote.RemoteTokens;
+import com.fongmi.android.tv.server.PeerTokens;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.utils.Notify;
@@ -31,18 +32,24 @@ public class RemoteTrustSetup implements Process {
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
-        if (session.getMethod() == NanoHTTPD.Method.POST) return save(session.getParms());
-        return page("");
+        if (session.getMethod() == NanoHTTPD.Method.POST) return save(session);
+        return page(session.getParms().get("p"), "");
     }
 
-    private Response save(Map<String, String> params) {
+    private Response save(IHTTPSession session) {
+        Map<String, String> params = session.getParms();
+        String token = params.get("p");
+        String header = session.getHeaders().get(PeerTokens.HEADER.toLowerCase(java.util.Locale.ROOT));
+        if (!PeerTokens.matches(token, PeerTokens.local()) && !PeerTokens.matches(header, PeerTokens.local())) {
+            return page("", "缺少有效的配对凭证，请从设备端扫码发起。", Response.Status.FORBIDDEN);
+        }
         String serverUrl = params == null ? "" : params.get("serverUrl");
         String origin = RemoteTokens.normalizeOrigin(serverUrl);
-        if (TextUtils.isEmpty(origin)) return page("请输入有效的中转服务 URL", Response.Status.BAD_REQUEST);
+        if (TextUtils.isEmpty(origin)) return page(token, "请输入有效的中转服务 URL", Response.Status.BAD_REQUEST);
         try {
             checkRelay(origin);
         } catch (Throwable e) {
-            return page("无法连接中转服务：" + concise(e), Response.Status.SERVICE_UNAVAILABLE);
+            return page(token, "无法连接中转服务：" + concise(e), Response.Status.SERVICE_UNAVAILABLE);
         }
         RemoteProfile profile = RemoteStore.prepareProfile(serverUrl, true, true);
         profile.enabled = true;
@@ -50,20 +57,27 @@ public class RemoteTrustSetup implements Process {
         RemoteStore.upsertProfile(profile);
         RemoteAgent.get().start();
         RemoteTrustDialog.onRelaySetupSaved(TextUtils.isEmpty(profile.serverUrl) ? profile.serverOrigin : profile.serverUrl);
+        // pairing established in this exchange: remember the peer's token, hand ours back
+        PeerTokens.rememberPeerAddress(session.getRemoteIpAddress(), header);
+        Response response = page(token, "已保存：" + origin);
+        response.addHeader(PeerTokens.HEADER, PeerTokens.local());
         App.post(() -> Notify.show("中转服务已更新"));
-        return page("已保存：" + origin);
+        return response;
     }
 
-    private Response page(String message) {
-        return page(message, Response.Status.OK);
+    private Response page(String token, String message) {
+        return page(token, message, Response.Status.OK);
     }
 
-    private Response page(String message, Response.Status status) {
-        RemoteProfile profile = RemoteStore.firstProfile();
+    private Response page(String token, String message, Response.Status status) {
+        boolean paired = PeerTokens.matches(token, PeerTokens.local());
+        RemoteProfile profile = paired ? RemoteStore.firstProfile() : null;
         String current = profile == null ? "" : (TextUtils.isEmpty(profile.serverUrl) ? profile.serverOrigin : profile.serverUrl);
         Response response = NanoHTTPD.newFixedLengthResponse(status, "text/html; charset=utf-8", html(current, message));
         response.addHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
         response.addHeader("Pragma", "no-cache");
+        response.addHeader("X-Content-Type-Options", "nosniff");
+        response.addHeader("Referrer-Policy", "same-origin");
         return response;
     }
 

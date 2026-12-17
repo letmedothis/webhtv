@@ -6,6 +6,7 @@ import com.fongmi.android.tv.playback.PlaybackApi;
 import com.fongmi.android.tv.playback.PlaybackFieldPolicy;
 import com.fongmi.android.tv.playback.PlaybackRecord;
 import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.server.ServerOrigins;
 import com.fongmi.android.tv.server.impl.Process;
 import com.github.catvod.crawler.SpiderDebug;
 import com.google.gson.JsonObject;
@@ -58,14 +59,6 @@ public class PlaybackRecordApi implements Process {
     }
 
     private Response cors(Response response, IHTTPSession session) {
-        String origin = session.getHeaders().get("origin");
-        response.addHeader("Access-Control-Allow-Origin", TextUtils.isEmpty(origin) ? "*" : origin);
-        response.addHeader("Access-Control-Allow-Credentials", "true");
-        response.addHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-        response.addHeader("Access-Control-Allow-Headers", "*");
-        response.addHeader("Access-Control-Expose-Headers", "*");
-        response.addHeader("Access-Control-Max-Age", "86400");
-        response.addHeader("Cache-Control", "no-store");
-        return response;
+        return ServerOrigins.cors(response, session, "GET,POST,OPTIONS");
     }
 }

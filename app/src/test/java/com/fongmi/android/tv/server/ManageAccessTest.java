@@ -115,6 +115,7 @@ public class ManageAccessTest {
         assertEquals(ManageAccess.Requirement.LOCAL, ManageAccess.requirement("/upload"));
         assertEquals(ManageAccess.Requirement.DEBUG, ManageAccess.requirement("/debug/logs"));
         assertEquals(ManageAccess.Requirement.PUBLIC, ManageAccess.requirement("/playback/current"));
+        assertEquals("trust setup is token-gated in its handler, not by session", ManageAccess.Requirement.PUBLIC, ManageAccess.requirement("/remote/trust/setup"));
 
         for (String action : new String[]{"cast", "push", "search", "control", "danmaku"}) {
             assertTrue(action, ManageAccess.playbackAction(action));

@@ -3,6 +3,7 @@ package com.fongmi.android.tv.server.process;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.server.ServerOrigins;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.web.CookieBridge;
 import com.fongmi.android.tv.web.HeaderPolicy;
@@ -38,7 +39,9 @@ public class WebResourceGateway implements Process {
             Map<String, String> headers = HeaderPolicy.withDefaultUa(HeaderPolicy.parse(params.get("headers")));
             copyRange(session, headers);
             Request.Builder builder = new Request.Builder().url(target).headers(HeaderPolicy.of(headers));
-            CookieBridge.apply(builder.build().url(), builder, "include".equals(params.get("credentials")), HeaderPolicy.hasCookie(headers));
+            // cookie forwarding is honored only for the device's own pages, never third-party origins
+            boolean include = "include".equals(params.get("credentials")) && ServerOrigins.isSelf(session.getHeaders().get("origin"));
+            CookieBridge.apply(builder.build().url(), builder, include, HeaderPolicy.hasCookie(headers));
             builder.method(getMethod(session), getBody(session, builder.build().headers(), files));
             Request request = builder.build();
             long start = System.currentTimeMillis();
@@ -97,13 +100,6 @@ public class WebResourceGateway implements Process {
     }
 
     private Response cors(Response response, IHTTPSession session) {
-        String origin = session.getHeaders().get("origin");
-        response.addHeader("Access-Control-Allow-Origin", TextUtils.isEmpty(origin) ? "*" : origin);
-        response.addHeader("Access-Control-Allow-Credentials", "true");
-        response.addHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS");
-        response.addHeader("Access-Control-Allow-Headers", "*");
-        response.addHeader("Access-Control-Expose-Headers", "*");
-        response.addHeader("Access-Control-Max-Age", "86400");
-        return response;
+        return ServerOrigins.cors(response, session, "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS");
     }
 }

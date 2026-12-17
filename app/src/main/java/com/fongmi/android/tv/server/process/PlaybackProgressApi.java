@@ -9,6 +9,7 @@ import com.fongmi.android.tv.playback.PlaybackProgressDeleteInput;
 import com.fongmi.android.tv.playback.PlaybackProgressInput;
 import com.fongmi.android.tv.playback.PlaybackProgressWriter;
 import com.fongmi.android.tv.playback.ViewingRecordSyncStore;
+import com.fongmi.android.tv.server.ServerOrigins;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.setting.Setting;
 import com.github.catvod.crawler.SpiderDebug;
@@ -120,14 +121,6 @@ public class PlaybackProgressApi implements Process {
     }
 
     private Response cors(Response response, IHTTPSession session) {
-        String origin = session.getHeaders().get("origin");
-        response.addHeader("Access-Control-Allow-Origin", TextUtils.isEmpty(origin) ? "*" : origin);
-        response.addHeader("Access-Control-Allow-Credentials", "true");
-        response.addHeader("Access-Control-Allow-Methods", "POST,OPTIONS");
-        response.addHeader("Access-Control-Allow-Headers", "*");
-        response.addHeader("Access-Control-Expose-Headers", "*");
-        response.addHeader("Access-Control-Max-Age", "86400");
-        response.addHeader("Cache-Control", "no-store");
-        return response;
+        return ServerOrigins.cors(response, session, "POST,OPTIONS");
     }
 }

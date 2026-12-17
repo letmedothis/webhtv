@@ -10,16 +10,25 @@
 <body>
     <div id="container"></div>
     <script>
-        const jxs = "%s";
-        const url = "%s";
+        const jxs = %s;
+        const url = %s;
         const list = jxs.split(";");
         const container = document.getElementById('container');
-        list.forEach(item => {
+        const maxConcurrent = 3;
+        let index = 0;
+        const timer = setInterval(() => {
+            if (index >= list.length) {
+                clearInterval(timer);
+                return;
+            }
+            if (container.childElementCount >= maxConcurrent) return;
+            const item = list[index++];
+            if (!item) return;
             const iframe = document.createElement('iframe');
             iframe.src = item + url;
             iframe.sandbox = 'allow-scripts allow-same-origin allow-forms';
             container.appendChild(iframe);
-        });
+        }, 500);
     </script>
 </body>
 

@@ -19,6 +19,7 @@ import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.server.PathGuard;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
@@ -112,7 +113,12 @@ public class Action implements Process {
     private void onFile(Map<String, String> params) {
         String path = params.get("path");
         if (TextUtils.isEmpty(path)) return;
-        if (path.endsWith(".apk")) FileUtil.openFile(Path.local(path));
+        File file = Path.local(path);
+        if (!PathGuard.isInside(Path.root(), file)) {
+            SpiderDebug.log("action", "blocked file outside storage root path=%s", path);
+            return;
+        }
+        if (path.endsWith(".apk")) FileUtil.openFile(file);
         else if (path.endsWith(".srt") || path.endsWith(".ssa") || path.endsWith(".ass")) RefreshEvent.subtitle(path);
         else ServerEvent.setting(path);
     }
