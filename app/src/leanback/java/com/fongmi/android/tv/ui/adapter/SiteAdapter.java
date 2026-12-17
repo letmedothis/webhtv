@@ -15,6 +15,7 @@ import com.fongmi.android.tv.databinding.AdapterSiteBinding;
 import com.fongmi.android.tv.databinding.AdapterSiteSwitchBinding;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.setting.SiteHealthStore;
+import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.crawler.SpiderDebug;
 
 import java.util.ArrayList;
@@ -178,8 +179,13 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
     }
 
     private void setEnable(boolean enable) {
-        if (type == 1) for (Site site : mItems) site.setSearchable(enable).save();
-        if (type == 2) for (Site site : mItems) site.setChangeable(enable).save();
+        // one background write for the whole list instead of N main-thread transactions
+        List<Site> changed = new ArrayList<>();
+        if (type == 1) for (Site site : mItems) changed.add(site.setSearchable(enable));
+        if (type == 2) for (Site site : mItems) changed.add(site.setChangeable(enable));
+        Task.execute(() -> {
+            for (Site site : changed) site.save();
+        });
         notifyItemRangeChanged(0, getItemCount());
     }
 

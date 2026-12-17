@@ -150,7 +150,18 @@ public class SiteHealthStore {
     public static void sortVods(List<Vod> vods) {
         if (!Setting.isSiteHealthSort()) return;
         if (vods == null || vods.size() < 2) return;
-        vods.sort(SiteHealthStore::compareVods);
+        // snapshot the scores first: a live comparator racing concurrent recordSearch
+        // writes violates the TimSort contract and crashes the search thread
+        Map<String, Double> scores = new HashMap<>();
+        synchronized (SiteHealthStore.class) {
+            ensureLoaded();
+            for (Vod vod : vods) {
+                String siteKey = vod == null ? null : vod.getSiteKey();
+                Health health = skip(siteKey) ? null : items.get(key(siteKey));
+                scores.put(siteKey, health == null ? 0d : health.score());
+            }
+        }
+        vods.sort((a, b) -> Double.compare(scores.getOrDefault(b == null ? null : b.getSiteKey(), 0d), scores.getOrDefault(a == null ? null : a.getSiteKey(), 0d)));
     }
 
     public static int compareVods(Vod a, Vod b) {

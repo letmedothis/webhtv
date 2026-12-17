@@ -33,12 +33,14 @@ import com.fongmi.android.tv.ui.adapter.SiteAdapter;
 import com.fongmi.android.tv.ui.custom.CustomTextListener;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickListener {
 
@@ -53,6 +55,7 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     private boolean change;
     private boolean block;
     private int columnCount = 1;
+    private long lastProgressRefresh;
 
     public static SiteDialog create() {
         return new SiteDialog();
@@ -168,6 +171,10 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
             public void onProgress(int done, int total) {
                 if (binding == null) return;
                 binding.summary.setText(ResUtil.getString(R.string.site_probe_progress, done, total));
+                // one full-list rebind per probe step is O(N²); throttle to 300ms
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (done < total && now - lastProgressRefresh < 300) return;
+                lastProgressRefresh = now;
                 if (adapter != null) adapter.refreshHealthLabels();
             }
 
@@ -313,18 +320,24 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
 
     @Override
     public boolean onSearchLongClick(Site item) {
-        boolean result = !item.isSearchable();
-        adapter.getItems().forEach(site -> site.setSearchable(result).save());
-        adapter.notifyItemRangeChanged(0, adapter.getItemCount());
+        toggleAll(site -> site.setSearchable(!item.isSearchable()));
         return true;
     }
 
     @Override
     public boolean onChangeLongClick(Site item) {
-        boolean result = !item.isChangeable();
-        adapter.getItems().forEach(site -> site.setChangeable(result).save());
-        adapter.notifyItemRangeChanged(0, adapter.getItemCount());
+        toggleAll(site -> site.setChangeable(!item.isChangeable()));
         return true;
+    }
+
+    /** one background write for the whole list instead of N main-thread transactions */
+    private void toggleAll(UnaryOperator<Site> toggle) {
+        List<Site> changed = new ArrayList<>();
+        for (Site site : adapter.getItems()) changed.add(toggle.apply(site));
+        Task.execute(() -> {
+            for (Site site : changed) site.save();
+        });
+        adapter.notifyItemRangeChanged(0, adapter.getItemCount());
     }
 
     @Override

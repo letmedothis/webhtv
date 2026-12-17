@@ -54,6 +54,7 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     private boolean action;
     private boolean listLoaded;
     private int type;
+    private long lastProgressRefresh;
 
     public static SiteDialog create() {
         return new SiteDialog();
@@ -303,6 +304,10 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
             public void onProgress(int done, int total) {
                 if (binding == null) return;
                 binding.summary.setText(ResUtil.getString(R.string.site_probe_progress, done, total));
+                // one full-list rebind per probe step is O(N²); throttle to 300ms
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (done < total && now - lastProgressRefresh < 300) return;
+                lastProgressRefresh = now;
                 if (adapter != null) adapter.refreshHealthLabels();
             }
 
