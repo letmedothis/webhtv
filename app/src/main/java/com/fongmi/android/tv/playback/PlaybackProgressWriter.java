@@ -142,7 +142,10 @@ public final class PlaybackProgressWriter {
         if (remote && remoteUpdatedAt <= 0 && deletedAt > 0) {
             return PlaybackProgressApplyResult.skipped(input, input.historyKey, "记录已删除且远端缺少更新时间", deletedAt);
         }
-        String error = input.validate(!remote || deletedAt <= 0);
+        // stamping a remote record with local time would make it always "newer" and roll
+        // real local progress back; treat a missing timestamp as malformed instead
+        if (remote && input.updatedAt <= 0) return PlaybackProgressApplyResult.failed(input, "远端记录缺少updatedAt");
+        String error = input.validate(!remote);
         if (!TextUtils.isEmpty(error)) return PlaybackProgressApplyResult.failed(input, error);
         if (input.updatedAt <= 0) input.updatedAt = System.currentTimeMillis();
         if (deletedAt > 0 && input.updatedAt <= deletedAt) {

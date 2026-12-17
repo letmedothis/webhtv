@@ -170,7 +170,16 @@ public class GitHubProvider extends BaseGitProvider {
         payload.addProperty("message", TextUtils.isEmpty(options == null ? "" : options.message) ? "upload: " + path : options.message);
         payload.addProperty("content", Base64.encodeToString(data == null ? new byte[0] : data, Base64.NO_WRAP));
         if (!TextUtils.isEmpty(branch)) payload.addProperty("branch", branch);
-        if (options != null && !TextUtils.isEmpty(options.sha)) payload.addProperty("sha", options.sha);
+        String sha = options == null ? "" : options.sha;
+        if (TextUtils.isEmpty(sha)) {
+            // GitHub requires the existing blob's sha to overwrite; a lookup miss means create-new
+            try {
+                sha = readFile(account, token, repo, branch, path).file.sha;
+            } catch (Throwable ignored) {
+                sha = "";
+            }
+        }
+        if (!TextUtils.isEmpty(sha)) payload.addProperty("sha", sha);
         JsonObject object = put(API + "/repos/" + encPath(repo.fullName) + "/contents/" + encPath(path), token, payload);
         SaveResult result = new SaveResult();
         JsonObject content = obj(object, "content");

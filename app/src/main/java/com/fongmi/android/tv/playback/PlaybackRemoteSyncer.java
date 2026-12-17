@@ -73,10 +73,11 @@ public final class PlaybackRemoteSyncer {
             batch.addAll(PlaybackProgressWriter.applyFromRemoteSync(payload.upserts, config));
             RefreshEvent.history();
             SpiderDebug.log("playback-remote-sync", "source=%s fetched=%s applied=%s deleted=%s skipped=%s failed=%s", config.displayName(), batch.total, batch.applied, batch.deleted, batch.skipped, batch.failed);
-            // Do not move the incremental cursor past malformed records; the server can
-            // repair and resend them on the next run. A size-truncated page is likewise
-            // intentionally replayed until every change has been handled.
-            String nextSince = complete && batch.failed == 0 ? payload.nextSince : "";
+            // Failed records are reported in the batch result and logged, but they no
+            // longer freeze the cursor: relay records are immutable, so replaying the
+            // same page forever would starve every change behind the poisoned one.
+            // A size-truncated page is still replayed via nextSince="" until it fits.
+            String nextSince = complete ? payload.nextSince : "";
             return PlaybackRemoteSyncResult.success(batch, configKey, nextSince);
         } catch (Throwable e) {
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

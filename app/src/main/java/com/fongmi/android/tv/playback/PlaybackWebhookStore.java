@@ -7,12 +7,14 @@ import com.google.gson.reflect.TypeToken;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 public final class PlaybackWebhookStore {
 
     private static final String KEY_CONFIG = "playback_webhook_config";
     private static final String KEY_PRIVACY = "playback_webhook_privacy_accepted";
     private static final int SUSPEND_FAILURES = 3;
+    private static final long BACKOFF_MS = TimeUnit.MINUTES.toMillis(30);
     private static final Type LIST_TYPE = new TypeToken<List<WebhookConfig>>() {
     }.getType();
 
@@ -58,6 +60,7 @@ public final class PlaybackWebhookStore {
             config.failureCount = 0;
             config.lastError = "";
             config.lastFailureAt = 0;
+            config.suspendedUntil = 0;
             break;
         }
         save(configs);
@@ -69,8 +72,11 @@ public final class PlaybackWebhookStore {
             if (!config.id.equals(id)) continue;
             config.failureCount++;
             config.lastError = error == null ? "" : error;
-            config.lastFailureAt = System.currentTimeMillis();
-            if (config.failureCount >= SUSPEND_FAILURES) config.suspended = true;
+            long now = System.currentTimeMillis();
+            config.lastFailureAt = now;
+            // back off instead of suspending forever: a flaky network during setup used
+            // to silence the webhook permanently and silently
+            if (config.failureCount >= SUSPEND_FAILURES) config.suspendedUntil = now + BACKOFF_MS;
             break;
         }
         save(configs);
@@ -106,7 +112,8 @@ public final class PlaybackWebhookStore {
         if (config.id == null || config.id.isEmpty()) config.id = java.util.UUID.randomUUID().toString();
         if (config.name == null) config.name = "";
         if (config.url == null) config.url = "";
-        config.events = WebhookConfig.defaults();
+        // keep persisted event selections; only fill when never set
+        if (config.events == null || config.events.isEmpty()) config.events = WebhookConfig.defaults();
         if (config.siteKeys == null) config.siteKeys = new ArrayList<>();
         config.fieldPreset = WebhookConfig.normalizePreset(config.fieldPreset);
         if (config.fields == null) config.fields = new ArrayList<>();

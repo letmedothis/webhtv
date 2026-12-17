@@ -22,6 +22,8 @@ public class WebhookConfig {
     public String name;
     public boolean enabled;
     public boolean suspended;
+    /** Temporary backoff timestamp; delivery retries automatically after it passes. */
+    public long suspendedUntil;
     public String url;
     public List<String> events;
     public List<String> siteKeys;
@@ -43,6 +45,7 @@ public class WebhookConfig {
         this.name = "";
         this.enabled = true;
         this.suspended = false;
+        this.suspendedUntil = 0;
         this.url = "";
         this.events = defaults();
         this.siteKeys = new ArrayList<>();
@@ -56,13 +59,15 @@ public class WebhookConfig {
     }
 
     public boolean isUsable() {
-        return enabled && !suspended && !TextUtils.isEmpty(url) && url.startsWith("http");
+        return enabled && !suspended && System.currentTimeMillis() >= suspendedUntil && !TextUtils.isEmpty(url) && url.startsWith("http");
     }
 
     public boolean acceptsEvent(String event) {
         if (TextUtils.isEmpty(event)) return false;
         String token = token(event);
-        return "progress".equals(token) || "ended".equals(token) || "deleted".equals(token);
+        List<String> source = events == null || events.isEmpty() ? defaults() : events;
+        for (String item : source) if (token.equals(token(item))) return true;
+        return false;
     }
 
     public boolean matchesSite(String siteKey) {
@@ -80,7 +85,8 @@ public class WebhookConfig {
     }
 
     public static List<String> defaults() {
-        return new ArrayList<>(Arrays.asList("progress", "ended", "deleted"));
+        // keeps parity with the events PlaybackEventCollector actually emits
+        return new ArrayList<>(Arrays.asList("progress", "ended", "deleted", "start", "pause", "resume", "stop"));
     }
 
     public static String normalizePreset(String preset) {
