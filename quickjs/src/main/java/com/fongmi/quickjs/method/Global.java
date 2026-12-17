@@ -9,6 +9,7 @@ import com.fongmi.quickjs.utils.Crypto;
 import com.fongmi.quickjs.utils.JSUtil;
 import com.fongmi.quickjs.utils.Parser;
 import com.github.catvod.Proxy;
+import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Trans;
 import com.github.catvod.utils.UriUtil;
 import com.orhanobut.logger.Logger;
@@ -71,6 +72,9 @@ public class Global {
                 try {
                     return method.invoke(this, args);
                 } catch (Exception e) {
+                    // silent nulls made JS sites fail invisibly; keep the JS contract but leave a trace
+                    Throwable cause = e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null ? e.getCause() : e;
+                    SpiderDebug.log("global", "js bridge %s failed: %s", method.getName(), cause.toString());
                     return null;
                 }
             });

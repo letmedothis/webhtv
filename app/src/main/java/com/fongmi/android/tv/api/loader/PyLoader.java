@@ -31,18 +31,34 @@ public class PyLoader {
         this.recent = recent;
     }
 
+    /** Same contract as JsLoader: failures are logged, released, and not cached. */
     public Spider getSpider(String key, String api, String ext) {
-        return spiders.computeIfAbsent(key, k -> {
-            try {
-                Spider spider = loader.spider(api);
-                spider.siteKey = key;
-                spider.init(App.get(), normalizeExt(ext));
-                return spider;
-            } catch (Throwable e) {
-                e.printStackTrace();
-                return new SpiderNull();
+        Spider cached = spiders.get(key);
+        if (cached != null) return cached;
+        synchronized (spiders) {
+            cached = spiders.get(key);
+            if (cached != null) return cached;
+            Spider created = createSpider(key, api, ext);
+            if (!(created instanceof SpiderNull)) spiders.put(key, created);
+            return created;
+        }
+    }
+
+    private Spider createSpider(String key, String api, String ext) {
+        Spider spider = null;
+        try {
+            spider = loader.spider(api);
+            spider.siteKey = key;
+            spider.init(App.get(), normalizeExt(ext));
+            return spider;
+        } catch (Throwable e) {
+            e.printStackTrace();
+            if (spider != null) try {
+                spider.destroy();
+            } catch (Throwable ignored) {
             }
-        });
+            return new SpiderNull();
+        }
     }
 
     private String normalizeExt(String ext) {

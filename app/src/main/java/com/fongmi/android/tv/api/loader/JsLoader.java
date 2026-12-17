@@ -32,20 +32,41 @@ public class JsLoader {
         this.recent = recent;
     }
 
+    /**
+     * Failed inits are never cached: a transient network error used to pin a dead
+     * SpiderNull (plus its QuickJS thread and native heap) for the whole config
+     * cycle. Failures return an uncached SpiderNull so the next call retries.
+     */
     public Spider getSpider(String key, String api, String ext, String jar) {
-        return spiders.computeIfAbsent(key, k -> {
-            try {
-                Spider spider = loader.spider(api, BaseLoader.get().dex(jar));
-                spider.siteKey = key;
-                spider.init(App.get(), ext);
-                return spider;
-            } catch (Throwable e) {
-                SpiderDebug.log("JsLoader", "JS spider init failed: key=%s api=%s", key, api);
-                SpiderDebug.log("JsLoader", e);
-                e.printStackTrace();
-                return new SpiderNull();
+        Spider cached = spiders.get(key);
+        if (cached != null) return cached;
+        synchronized (spiders) {
+            cached = spiders.get(key);
+            if (cached != null) return cached;
+            Spider created = createSpider(key, api, ext, jar);
+            if (!(created instanceof SpiderNull)) spiders.put(key, created);
+            return created;
+        }
+    }
+
+    private Spider createSpider(String key, String api, String ext, String jar) {
+        Spider spider = null;
+        try {
+            spider = loader.spider(api, BaseLoader.get().dex(jar));
+            spider.siteKey = key;
+            spider.init(App.get(), ext);
+            return spider;
+        } catch (Throwable e) {
+            SpiderDebug.log("JsLoader", "JS spider init failed: key=%s api=%s", key, api);
+            SpiderDebug.log("JsLoader", e);
+            e.printStackTrace();
+            // init may fail after the JS context was created; release the half-built instance
+            if (spider != null) try {
+                spider.destroy();
+            } catch (Throwable ignored) {
             }
-        });
+            return new SpiderNull();
+        }
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {

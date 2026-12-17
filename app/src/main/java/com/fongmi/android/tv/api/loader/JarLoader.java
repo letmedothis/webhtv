@@ -190,31 +190,47 @@ public class JarLoader {
         }
     }
 
+    /** Same contract as JsLoader: failures are logged, released, and not cached. */
     public Spider getSpider(String key, String api, String ext, String jar) {
         String jaKey = Util.md5(jar);
         String spKey = jaKey + key;
-        return spiders.computeIfAbsent(spKey, k -> {
-            long start = System.currentTimeMillis();
-            try {
-                SpiderDebug.log("jar-loader", "spider init start site=%s api=%s jar=%s ext=%s", key, api, jaKey, ext == null ? 0 : ext.length());
-                parseJar(jaKey, jar);
-                DexClassLoader loader = loaders.get(jaKey);
-                if (loader == null) {
-                    SpiderDebug.log("jar-loader", "spider init skip loader missing site=%s api=%s jar=%s cost=%sms", key, api, jaKey, System.currentTimeMillis() - start);
-                    return new SpiderNull();
-                }
-                Spider spider = (Spider) loader.loadClass("com.github.catvod.spider." + api.split("csp_")[1]).newInstance();
-                spider.siteKey = key;
-                spider.init(App.get(), ext);
-                SpiderDebug.log("jar-loader", "spider init done site=%s api=%s jar=%s class=%s cost=%sms", key, api, jaKey, spider.getClass().getName(), System.currentTimeMillis() - start);
-                return spider;
-            } catch (Throwable e) {
-                SpiderDebug.log("jar-loader", "spider init error site=%s api=%s jar=%s cost=%sms error=%s", key, api, jaKey, System.currentTimeMillis() - start, error(e));
-                SpiderDebug.log("jar-loader", e);
-                e.printStackTrace();
+        Spider cached = spiders.get(spKey);
+        if (cached != null) return cached;
+        synchronized (spiders) {
+            cached = spiders.get(spKey);
+            if (cached != null) return cached;
+            Spider created = createSpider(key, api, ext, jar, jaKey);
+            if (!(created instanceof SpiderNull)) spiders.put(spKey, created);
+            return created;
+        }
+    }
+
+    private Spider createSpider(String key, String api, String ext, String jar, String jaKey) {
+        long start = System.currentTimeMillis();
+        Spider spider = null;
+        try {
+            SpiderDebug.log("jar-loader", "spider init start site=%s api=%s jar=%s ext=%s", key, api, jaKey, ext == null ? 0 : ext.length());
+            parseJar(jaKey, jar);
+            DexClassLoader loader = loaders.get(jaKey);
+            if (loader == null) {
+                SpiderDebug.log("jar-loader", "spider init skip loader missing site=%s api=%s jar=%s cost=%sms", key, api, jaKey, System.currentTimeMillis() - start);
                 return new SpiderNull();
             }
-        });
+            spider = (Spider) loader.loadClass("com.github.catvod.spider." + api.split("csp_")[1]).newInstance();
+            spider.siteKey = key;
+            spider.init(App.get(), ext);
+            SpiderDebug.log("jar-loader", "spider init done site=%s api=%s jar=%s class=%s cost=%sms", key, api, jaKey, spider.getClass().getName(), System.currentTimeMillis() - start);
+            return spider;
+        } catch (Throwable e) {
+            SpiderDebug.log("jar-loader", "spider init error site=%s api=%s jar=%s cost=%sms error=%s", key, api, jaKey, System.currentTimeMillis() - start, error(e));
+            SpiderDebug.log("jar-loader", e);
+            e.printStackTrace();
+            if (spider != null) try {
+                spider.destroy();
+            } catch (Throwable ignored) {
+            }
+            return new SpiderNull();
+        }
     }
 
     private String source(String jar) {

@@ -25,13 +25,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import dalvik.system.DexClassLoader;
 
 public class Spider extends com.github.catvod.crawler.Spider {
+
+    private static final long TIMEOUT = 30000L;
+    private static final long DESTROY_TIMEOUT = 5000L;
 
     private final ExecutorService executor;
     private final DexClassLoader dex;
@@ -41,9 +47,14 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private JSObject jsObject;
     private Global global;
     private boolean cat;
+    private volatile boolean broken;
 
     public Spider(String api, DexClassLoader dex) {
-        this.executor = Executors.newSingleThreadExecutor();
+        this.executor = Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "quickjs-spider");
+            thread.setDaemon(true);
+            return thread;
+        });
         this.api = api;
         this.dex = dex;
     }
@@ -53,13 +64,42 @@ public class Spider extends com.github.catvod.crawler.Spider {
     }
 
     private Object call(String func, Object... args) throws Exception {
-        return submit(() -> Async.run(jsObject, func, args)).get().get();
+        return call(TIMEOUT, func, args);
+    }
+
+    /**
+     * A hung JS loop or an unsettled promise cannot be interrupted from Java, so the
+     * task thread may stay stuck. Every call is therefore bounded; on timeout the
+     * spider is marked broken and later calls fail fast instead of queueing forever.
+     */
+    private Object call(long timeout, String func, Object... args) throws Exception {
+        if (broken) throw new IllegalStateException("spider abandoned after a timeout: " + api);
+        try {
+            Object future = submit(() -> Async.run(jsObject, func, args)).get(timeout, TimeUnit.MILLISECONDS);
+            return ((CompletableFuture<Object>) future).get(timeout, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            broken = true;
+            throw e;
+        }
+    }
+
+    private <T> T await(Future<T> future) throws Exception {
+        return await(future, TIMEOUT);
+    }
+
+    private <T> T await(Future<T> future, long timeout) throws Exception {
+        try {
+            return future.get(timeout, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            broken = true;
+            throw e;
+        }
     }
 
     @Override
     public void init(Context context, String extend) throws Exception {
         initializeJS();
-        call("init", submit(() -> getExt(extend)).get());
+        call("init", await(submit(() -> getExt(extend))));
     }
 
     @Override
@@ -74,7 +114,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
-        JSObject obj = submit(() -> JSUtil.toObject(ctx, extend)).get();
+        JSObject obj = await(submit(() -> JSUtil.toObject(ctx, extend)));
         return (String) call("category", tid, pg, filter, obj);
     }
 
@@ -95,7 +135,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception {
-        JSArray array = submit(() -> JSUtil.toArray(ctx, vipFlags)).get();
+        JSArray array = await(submit(() -> JSUtil.toArray(ctx, vipFlags)));
         return (String) call("play", flag, id, array);
     }
 
@@ -126,13 +166,20 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
     @Override
     public void destroy() {
+        // bounded even when the JS thread is stuck in native code; daemon thread
+        // finally lets the process exit without waiting on QuickJS
         try {
-            call("destroy");
+            if (!broken) call(DESTROY_TIMEOUT, "destroy");
         } catch (Throwable e) {
             e.printStackTrace();
         }
         try {
-            releaseJS();
+            await(submit(() -> {
+                if (global != null) global.destroy();
+                if (jsObject != null) jsObject.release();
+                if (ctx != null) ctx.destroy();
+                return null;
+            }), DESTROY_TIMEOUT);
         } catch (Throwable e) {
             e.printStackTrace();
         } finally {
@@ -140,22 +187,13 @@ public class Spider extends com.github.catvod.crawler.Spider {
         }
     }
 
-    private void releaseJS() throws Exception {
-        submit(() -> {
-            if (global != null) global.destroy();
-            if (jsObject != null) jsObject.release();
-            if (ctx != null) ctx.destroy();
-            return null;
-        }).get();
-    }
-
     private void initializeJS() throws Exception {
-        submit(() -> {
+        await(submit(() -> {
             createCtx();
             createFun();
             createObj();
             return null;
-        }).get();
+        }));
     }
 
     private void createCtx() {
@@ -206,9 +244,9 @@ public class Spider extends com.github.catvod.crawler.Spider {
     }
 
     private Object[] proxy1(Map<String, String> params) throws Exception {
-        JSObject obj = submit(() -> JSUtil.toObject(ctx, params)).get();
+        JSObject obj = await(submit(() -> JSUtil.toObject(ctx, params)));
         JSArray proxy = (JSArray) call("proxy", obj);
-        String json = submit(proxy::stringify).get();
+        String json = await(submit(proxy::stringify));
         JSONArray array = new JSONArray(json);
         Map<String, String> headers = array.length() > 3 ? Json.toMap(array.optString(3)) : null;
         boolean base64 = array.length() > 4 && array.optInt(4) == 1;
@@ -223,8 +261,8 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private Object[] proxy2(Map<String, String> params) throws Exception {
         String url = params.get("url");
         String header = params.get("header");
-        JSArray array = submit(() -> JSUtil.toArray(ctx, Arrays.asList(url.split("/")))).get();
-        Object object = submit(() -> ctx.parse(header)).get();
+        JSArray array = await(submit(() -> JSUtil.toArray(ctx, Arrays.asList(url.split("/")))));
+        Object object = await(submit(() -> ctx.parse(header)));
         String proxy = (String) call("proxy", array, object);
         Res res = Res.objectFrom(proxy);
         Object[] result = new Object[3];
