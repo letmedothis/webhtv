@@ -226,31 +226,36 @@ final class ExoDv5GpuRenderer extends MediaCodecVideoRenderer {
         int start = data.position();
         int limit = data.limit();
         List<byte[]> result = new ArrayList<>();
-        if (findStartCode(data, start, limit) >= 0) {
-            int cursor = start;
+        int length = limit - start;
+        if (length <= 0) return result;
+        // one bulk copy beats millions of ByteBuffer.get(int) calls on a direct buffer
+        byte[] flat = new byte[length];
+        data.position(start);
+        data.get(flat);
+        if (findStartCode(flat, 0, length) >= 0) {
+            int cursor = 0;
             while (true) {
-                int prefix = findStartCode(data, cursor, limit);
+                int prefix = findStartCode(flat, cursor, length);
                 if (prefix < 0) break;
-                int prefixSize = data.get(prefix + 2) == 1 ? 3 : 4;
+                int prefixSize = flat[prefix + 2] == 1 ? 3 : 4;
                 int nalStart = prefix + prefixSize;
-                int next = findStartCode(data, nalStart, limit);
-                int nalEnd = next < 0 ? limit : next;
-                addRpu(data, nalStart, nalEnd, result);
+                int next = findStartCode(flat, nalStart, length);
+                int nalEnd = next < 0 ? length : next;
+                addRpu(flat, nalStart, nalEnd, result);
                 if (next < 0) break;
                 cursor = next;
             }
             return result;
         }
         for (int lengthSize : new int[] {4, 2, 1}) {
-            List<byte[]> candidate = parseLengthPrefixed(
-                    data, start, limit, lengthSize);
+            List<byte[]> candidate = parseLengthPrefixed(flat, 0, length, lengthSize);
             if (candidate != null) return candidate;
         }
         return result;
     }
 
     private static List<byte[]> parseLengthPrefixed(
-            ByteBuffer data, int start, int limit, int lengthSize) {
+            byte[] data, int start, int limit, int lengthSize) {
         List<byte[]> result = new ArrayList<>();
         int cursor = start;
         boolean sawNal = false;
@@ -258,7 +263,7 @@ final class ExoDv5GpuRenderer extends MediaCodecVideoRenderer {
             if (limit - cursor < lengthSize) return null;
             long length = 0;
             for (int i = 0; i < lengthSize; i++) {
-                length = (length << 8) | (data.get(cursor + i) & 0xffL);
+                length = (length << 8) | (data[cursor + i] & 0xffL);
             }
             cursor += lengthSize;
             if (length < 2 || length > limit - cursor) return null;
@@ -271,22 +276,20 @@ final class ExoDv5GpuRenderer extends MediaCodecVideoRenderer {
     }
 
     private static void addRpu(
-            ByteBuffer data, int start, int end, List<byte[]> output) {
-        if (end - start < 2 || ((data.get(start) & 0x7e) >> 1) != 62) return;
+            byte[] data, int start, int end, List<byte[]> output) {
+        if (end - start < 2 || ((data[start] & 0x7e) >> 1) != 62) return;
         byte[] nal = new byte[end - start];
-        ByteBuffer copy = data.duplicate();
-        copy.position(start);
-        copy.limit(end);
-        copy.get(nal);
+        System.arraycopy(data, start, nal, 0, nal.length);
         output.add(nal);
     }
 
-    private static int findStartCode(ByteBuffer data, int start, int limit) {
-        for (int i = start; i + 3 <= limit; i++) {
-            if (data.get(i) != 0 || data.get(i + 1) != 0) continue;
-            if (data.get(i + 2) == 1) return i;
-            if (i + 4 <= limit && data.get(i + 2) == 0
-                    && data.get(i + 3) == 1) return i;
+    private static int findStartCode(byte[] data, int start, int limit) {
+        int last = limit - 3;
+        for (int i = start; i <= last; i++) {
+            if (data[i] != 0 || data[i + 1] != 0) continue;
+            if (data[i + 2] == 1) return i;
+            if (i + 4 <= limit && data[i + 2] == 0
+                    && data[i + 3] == 1) return i;
         }
         return -1;
     }

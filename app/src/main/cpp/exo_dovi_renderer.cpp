@@ -68,6 +68,7 @@ struct Renderer {
     pl_swapchain swapchain = nullptr;
     pl_renderer renderer = nullptr;
     VkSurfaceKHR outputSurface = VK_NULL_HANDLE;
+    PFN_vkGetAndroidHardwareBufferPropertiesANDROID getAhbProperties = nullptr;
     int outputWidth = 0;
     int outputHeight = 0;
     std::mutex renderMutex;
@@ -242,9 +243,14 @@ bool renderImage(Renderer *renderer, AImage *image, int64_t ptsUs) {
     VkAndroidHardwareBufferPropertiesANDROID bufferProps{};
     bufferProps.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
     bufferProps.pNext = &formatProps;
-    auto getProperties = reinterpret_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
-            vkGetDeviceProcAddr(renderer->vulkan->device,
-                                "vkGetAndroidHardwareBufferPropertiesANDROID"));
+    // resolve the extension entry point once; renderImage is serialized per renderer
+    if (renderer->getAhbProperties == nullptr) {
+        renderer->getAhbProperties =
+                reinterpret_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
+                        vkGetDeviceProcAddr(renderer->vulkan->device,
+                                            "vkGetAndroidHardwareBufferPropertiesANDROID"));
+    }
+    auto getProperties = renderer->getAhbProperties;
     VkResult vkResult = getProperties == nullptr
             ? VK_ERROR_EXTENSION_NOT_PRESENT
             : getProperties(renderer->vulkan->device, buffer, &bufferProps);
@@ -519,7 +525,9 @@ bool renderImage(Renderer *renderer, AImage *image, int64_t ptsUs) {
     frameStarted = false;
     if (!submitted) goto cleanup;
     if (submitted) pl_swapchain_swap_buffers(renderer->swapchain);
-    pl_gpu_finish(renderer->vulkan->gpu);
+    // No finish here: the hold below plus its fence covers render completion and
+    // the foreign-queue transition in one drain. A second full-queue stall per
+    // frame serialized the whole pipeline.
     holdParams.tex = texture;
     holdParams.layout = VK_IMAGE_LAYOUT_GENERAL;
     holdParams.qf = VK_QUEUE_FAMILY_FOREIGN_EXT;
@@ -554,6 +562,8 @@ cleanup:
             renderer->malformedRpus.load(std::memory_order_relaxed),
             pendingRpuCount);
     if (frameStarted) {
+        // submitting the unrendered frame would present garbage; clear it to black
+        pl_render_image(renderer->renderer, nullptr, &target, nullptr);
         pl_swapchain_submit_frame(renderer->swapchain);
         pl_gpu_finish(renderer->vulkan->gpu);
     }

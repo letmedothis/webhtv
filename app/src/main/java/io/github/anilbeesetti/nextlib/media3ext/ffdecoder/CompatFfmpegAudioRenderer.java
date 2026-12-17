@@ -26,7 +26,9 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import com.github.catvod.crawler.SpiderDebug;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class CompatFfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioDecoder> {
 
@@ -190,13 +192,28 @@ public final class CompatFfmpegAudioRenderer extends DecoderAudioRenderer<Ffmpeg
                 ? format.channelMask
                 : Util.getAudioTrackChannelConfig(channelCount);
         if (channelConfig == AudioFormat.CHANNEL_INVALID) return false;
+        return halAccepts(format.sampleRate, channelConfig, pcmEncoding);
+    }
+
+    /**
+     * getMinBufferSize is a HAL round trip; track switches issue it several times per
+     * format, so memoize the (rate, mask, encoding) verdict for the decoder session.
+     */
+    private final Map<Long, Boolean> halProbeCache = new HashMap<>();
+
+    private boolean halAccepts(int sampleRate, int channelConfig, int pcmEncoding) {
+        long key = ((long) sampleRate << 20) ^ ((long) channelConfig << 8) ^ pcmEncoding;
+        Boolean cached = halProbeCache.get(key);
+        if (cached != null) return cached;
+        boolean supported;
         try {
-            return AudioTrack.getMinBufferSize(
-                    format.sampleRate, channelConfig, pcmEncoding)
+            supported = AudioTrack.getMinBufferSize(sampleRate, channelConfig, pcmEncoding)
                     != AudioTrack.ERROR_BAD_VALUE;
         } catch (RuntimeException ignored) {
-            return false;
+            supported = false;
         }
+        if (halProbeCache.size() < 128) halProbeCache.put(key, supported);
+        return supported;
     }
 
     private int getOutputChannelCount(Format format) {

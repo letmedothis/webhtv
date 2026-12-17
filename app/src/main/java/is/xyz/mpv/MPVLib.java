@@ -214,18 +214,41 @@ public final class MPVLib {
 
     private static boolean hasBundledFeature(AssetManager assets, String abi, String feature) throws IOException {
         try (InputStream in = assets.open(assetPath(abi, "mpv"), AssetManager.ACCESS_STREAMING)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[64 * 1024];
+            // sliding-window search: never materialize the ~18MB library on the heap
+            byte[] anchor = "List of enabled features:".getBytes(StandardCharsets.ISO_8859_1);
+            byte[] window = new byte[64 * 1024];
+            int held = 0;
+            int overlap = anchor.length;
             int read;
-            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
-            String text = out.toString(StandardCharsets.ISO_8859_1.name());
-            int start = text.indexOf("List of enabled features:");
-            if (start < 0) return false;
-            int end = text.indexOf('\0', start);
-            String features = text.substring(start, end > start ? end : Math.min(text.length(), start + 2048));
-            for (String token : features.split("\\s+")) if (feature.equals(token)) return true;
+            while ((read = in.read(window, held, window.length - held)) != -1) {
+                held += read;
+                int anchorIndex = indexOf(window, 0, held, anchor);
+                if (anchorIndex >= 0) {
+                    int start = anchorIndex + anchor.length;
+                    int end = start;
+                    while (end < held && window[end] != 0 && end - start < 2048) end++;
+                    String features = new String(window, start, end - start, StandardCharsets.ISO_8859_1);
+                    for (String token : features.split("\\s+")) if (feature.equals(token)) return true;
+                    return false;
+                }
+                int keep = Math.min(held, overlap);
+                System.arraycopy(window, held - keep, window, 0, keep);
+                held = keep;
+            }
             return false;
         }
+    }
+
+    private static int indexOf(byte[] data, int from, int to, byte[] needle) {
+        if (needle.length == 0 || to - from < needle.length) return -1;
+        outer:
+        for (int i = from; i <= to - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (data[i + j] != needle[j]) continue outer;
+            }
+            return i;
+        }
+        return -1;
     }
 
     public static native void create(Context appctx);
