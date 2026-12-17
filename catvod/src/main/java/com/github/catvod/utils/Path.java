@@ -234,10 +234,11 @@ public class Path {
             if (parent != null) mkdir(parent);
             if (file.exists()) clear(file);
             if (file.createNewFile()) Logger.t(TAG).d("Create:" + file);
+            // owner-only permission flags are enough inside the app-private dirs;
+            // the old fork-per-write "chmod 777" shell call was slow and world-writable
             file.setReadable(true);
             file.setWritable(true);
             file.setExecutable(true);
-            Shell.exec("chmod 777 " + file);
             return file;
         } catch (IOException e) {
             return file;

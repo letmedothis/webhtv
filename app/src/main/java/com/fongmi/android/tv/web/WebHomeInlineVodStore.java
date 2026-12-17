@@ -14,18 +14,19 @@ import com.google.gson.JsonObject;
 import com.google.common.net.HttpHeaders;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class WebHomeInlineVodStore {
 
     public static final String KEY = "webhome_inline";
     private static final String HLS_FORMAT = "application/x-mpegURL";
 
-    private static final Map<String, Entry> ITEMS = new ConcurrentHashMap<>();
-    private static final Map<String, HeaderSpec> URL_HEADERS = new ConcurrentHashMap<>();
-    private static final Map<String, EpisodeSpec> URL_EPISODES = new ConcurrentHashMap<>();
+    private static final BoundedMap<Entry> ITEMS = new BoundedMap<>(64);
+    // URL maps hold per-episode specs; a large series can exceed the item cap
+    private static final BoundedMap<HeaderSpec> URL_HEADERS = new BoundedMap<>(1024);
+    private static final BoundedMap<EpisodeSpec> URL_EPISODES = new BoundedMap<>(1024);
 
     public static String put(JsonObject payload) {
         return put(payload, null);
@@ -216,5 +217,33 @@ public class WebHomeInlineVodStore {
     }
 
     private record ResolveResult(String url, HeaderSpec headerSpec, String format) {
+    }
+
+    /**
+     * Insertion-ordered map that evicts oldest entries beyond the limit. The process
+     * is long-lived and every player.playVodInline used to add entries forever.
+     */
+    private static class BoundedMap<V> {
+
+        private final Map<String, V> map = new LinkedHashMap<>();
+        private final int limit;
+
+        BoundedMap(int limit) {
+            this.limit = limit;
+        }
+
+        synchronized V get(String key) {
+            return map.get(key);
+        }
+
+        synchronized void put(String key, V value) {
+            map.put(key, value);
+            while (map.size() > limit) {
+                java.util.Iterator<String> it = map.keySet().iterator();
+                if (!it.hasNext()) break;
+                it.next();
+                it.remove();
+            }
+        }
     }
 }

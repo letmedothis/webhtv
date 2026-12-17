@@ -1,5 +1,7 @@
 package com.github.catvod.net.interceptor;
 
+import android.util.LruCache;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -11,7 +13,6 @@ import com.google.common.net.HttpHeaders;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
@@ -26,12 +27,15 @@ import okio.Okio;
 
 public class ResponseInterceptor implements Interceptor {
 
+    private static final int REDIRECT_CACHE_SIZE = 256;
+
     private final List<Header> headers;
-    private final ConcurrentHashMap<String, String> redirectMap;
+    private final LruCache<String, String> redirectMap;
 
     public ResponseInterceptor() {
         headers = new CopyOnWriteArrayList<>();
-        redirectMap = new ConcurrentHashMap<>();
+        // long-running processes browse many redirecting sites; the map must not grow forever
+        redirectMap = new LruCache<>(REDIRECT_CACHE_SIZE);
     }
 
     public void addAll(List<Header> items) {
@@ -40,7 +44,7 @@ public class ResponseInterceptor implements Interceptor {
 
     public void clear() {
         headers.clear();
-        redirectMap.clear();
+        redirectMap.evictAll();
     }
 
     @NonNull
@@ -50,7 +54,7 @@ public class ResponseInterceptor implements Interceptor {
         Response response = chain.proceed(request);
         String encoding = response.header(HttpHeaders.CONTENT_ENCODING);
         if ("deflate".equalsIgnoreCase(encoding)) return deflate(response);
-        if (response.code() == 406 && redirectMap.containsKey(request.url().toString())) return redirect(request, response);
+        if (response.code() == 406 && redirectMap.get(request.url().toString()) != null) return redirect(request, response);
         if (response.code() == 302 && response.header(HttpHeaders.LOCATION) != null) redirectMap.put(response.header(HttpHeaders.LOCATION), request.url().toString());
         return response;
     }

@@ -19,6 +19,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Enumeration;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import okhttp3.OkHttp;
 
@@ -27,6 +30,17 @@ public class Util {
     public static final String OKHTTP = "okhttp/" + OkHttp.VERSION;
     public static final String CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36";
     public static final int URL_SAFE = Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP;
+    /** Header host patterns repeat on every connection; compile once. */
+    private static final int PATTERN_CACHE_LIMIT = 512;
+    private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();
+
+    private static Pattern pattern(String regex) {
+        Pattern cached = PATTERN_CACHE.get(regex);
+        if (cached != null) return cached;
+        Pattern compiled = Pattern.compile(regex);
+        if (PATTERN_CACHE.size() < PATTERN_CACHE_LIMIT) PATTERN_CACHE.put(regex, compiled);
+        return compiled;
+    }
 
     public static String base64(String s) {
         return base64(s.getBytes());
@@ -94,7 +108,7 @@ public class Util {
 
     public static boolean containOrMatch(String text, String regex) {
         try {
-            return text.contains(regex) || text.matches(regex);
+            return text.contains(regex) || pattern(regex).matcher(text).matches();
         } catch (Exception e) {
             return false;
         }

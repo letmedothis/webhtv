@@ -15,6 +15,8 @@ import com.github.catvod.utils.Util;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,6 +26,21 @@ public class Sniffer {
     public static final Pattern CLICKER = Pattern.compile("\\[a=cr:(\\{.*?\\})\\/](.*?)\\[\\/a]");
     public static final Pattern AI_PUSH = Pattern.compile("(https?|thunder|magnet|ed2k|video):\\S+");
     public static final Pattern SNIFFER = Pattern.compile("https?://[^\\s]{12,}\\.(?:m3u8|mp4|mkv|flv|mp3|m4a|aac|mpd)(?:\\?.*)?|https?://.*?video/tos[^\\s]*|rtmp:[^\\s]+");
+    /** Rule regexes come from config and repeat on every sniff; compile once. */
+    private static final int PATTERN_CACHE_LIMIT = 512;
+    private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();
+
+    private static boolean matches(String url, String regex) {
+        return pattern(regex).matcher(url).find();
+    }
+
+    private static Pattern pattern(String regex) {
+        Pattern cached = PATTERN_CACHE.get(regex);
+        if (cached != null) return cached;
+        Pattern compiled = Pattern.compile(regex);
+        if (PATTERN_CACHE.size() < PATTERN_CACHE_LIMIT) PATTERN_CACHE.put(regex, compiled);
+        return compiled;
+    }
 
     public static String getUrl(String text) {
         if (Json.isObj(text) || text.contains("$")) return text;
@@ -35,9 +52,9 @@ public class Sniffer {
     public static boolean isVideoFormat(String url) {
         Rule rule = getRule(UrlUtil.uri(url));
         for (String exclude : rule.getExclude()) if (url.contains(exclude)) return false;
-        for (String exclude : rule.getExclude()) if (Pattern.compile(exclude).matcher(url).find()) return false;
+        for (String exclude : rule.getExclude()) if (matches(url, exclude)) return false;
         for (String regex : rule.getRegex()) if (url.contains(regex)) return true;
-        for (String regex : rule.getRegex()) if (Pattern.compile(regex).matcher(url).find()) return true;
+        for (String regex : rule.getRegex()) if (matches(url, regex)) return true;
         if (url.contains("url=http") || url.contains("v=http") || url.contains(".html")) return false;
         return SNIFFER.matcher(url).find();
     }

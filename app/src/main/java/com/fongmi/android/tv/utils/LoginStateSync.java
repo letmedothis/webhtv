@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -46,6 +47,7 @@ import java.util.zip.ZipOutputStream;
 public class LoginStateSync {
 
     public static final String PART_NAME = "loginStateFiles";
+    private static final int LEARNED_PATH_LIMIT = 512;
 
     private static final int BUFFER_SIZE = 128 * 1024;
     private static final long MAX_SYNC_FILE_SIZE = 4L * 1024 * 1024;
@@ -83,6 +85,7 @@ public class LoginStateSync {
             "session", "sid", "passport", "csrf", "kps", "__puus", "__pus", "member",
             "quark", "uc", "alipan", "aliyun", "baidu", "pan", "drive", "mydrive", "usestat"
     );
+    private static final Map<String, java.util.regex.Pattern> SHORT_MARKER_PATTERN = new ConcurrentHashMap<>();
 
     public static void beginLearning() {
         long startedAt = SystemClock.elapsedRealtime();
@@ -522,11 +525,21 @@ public class LoginStateSync {
         if (data.length == 0 || !looksText(data)) return ContentScore.none();
         String text = new String(data, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
         for (String marker : LOGIN_MARKERS) {
-            if (!text.contains(marker)) continue;
+            if (!contentHit(text, marker)) continue;
             boolean strong = marker.contains("cookie") || marker.contains("token") || marker.equals("quark") || marker.equals("kps") || marker.equals("__puus") || marker.equals("passport");
             return new ContentScore(true, strong, marker);
         }
         return ContentScore.none();
+    }
+
+    /** Short ambiguous markers ("ck","pan","sid","uc") only count as whole words. */
+    private static boolean contentHit(String text, String marker) {
+        if (marker.length() > 4) return text.contains(marker);
+        return SHORT_MARKER_PATTERN.computeIfAbsent(marker, LoginStateSync::shortMarkerPattern).matcher(text).find();
+    }
+
+    private static java.util.regex.Pattern shortMarkerPattern(String marker) {
+        return java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(marker) + "\\b");
     }
 
     private static List<String> mergeLearned(List<Candidate> candidates, boolean selectedOnly) {
@@ -536,6 +549,8 @@ public class LoginStateSync {
             learned.add(candidate.path);
         }
         List<String> result = learned.asList();
+        // the learned set used to grow forever and was stored as one Setting string
+        if (result.size() > LEARNED_PATH_LIMIT) result = result.subList(0, LEARNED_PATH_LIMIT);
         Setting.putLoginStatePaths(pathsText(result));
         return result;
     }
@@ -728,22 +743,30 @@ public class LoginStateSync {
             if (TextUtils.isEmpty(name)) continue;
             switch (tag) {
                 case "string" -> {
-                    editor.putString(name, parser.nextText());
+                    // restore only login-relevant keys: device-specific settings sharing
+                    // the same prefs file must not be overwritten by the other device
+                    String value = parser.nextText();
+                    if (!keyLooksLikeLogin(name)) continue;
+                    editor.putString(name, value);
                     count++;
                 }
                 case "boolean" -> {
+                    if (!keyLooksLikeLogin(name)) continue;
                     editor.putBoolean(name, Boolean.parseBoolean(parser.getAttributeValue(null, "value")));
                     count++;
                 }
                 case "int" -> {
+                    if (!keyLooksLikeLogin(name)) continue;
                     editor.putInt(name, Integer.parseInt(parser.getAttributeValue(null, "value")));
                     count++;
                 }
                 case "long" -> {
+                    if (!keyLooksLikeLogin(name)) continue;
                     editor.putLong(name, Long.parseLong(parser.getAttributeValue(null, "value")));
                     count++;
                 }
                 case "float" -> {
+                    if (!keyLooksLikeLogin(name)) continue;
                     editor.putFloat(name, Float.parseFloat(parser.getAttributeValue(null, "value")));
                     count++;
                 }
@@ -778,9 +801,17 @@ public class LoginStateSync {
             if ("ck".equals(marker)) {
                 if (value.equals("ck") || value.endsWith("_ck") || value.endsWith("-ck")) return true;
             } else if (value.contains(marker)) {
+                // short markers ("pan","sid","auth","uc") must match a whole word segment,
+                // otherwise author/sidebar/panel/company all look like login fields
+                if (marker.length() <= 4 && !segmentMatch(value, marker)) continue;
                 return true;
             }
         }
+        return false;
+    }
+
+    private static boolean segmentMatch(String key, String marker) {
+        for (String part : key.split("[_\\-.]")) if (marker.equals(part)) return true;
         return false;
     }
 
