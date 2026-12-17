@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
+import com.github.catvod.Proxy;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 
@@ -136,7 +137,8 @@ public class M3u8 implements Process {
     }
 
     private String proxy(String target) {
-        return "http://127.0.0.1:9978/m3u8?url=" + URLEncoder.encode(target, StandardCharsets.UTF_8);
+        // the server may bind a different port when 9978 is taken; never hardcode it
+        return "http://127.0.0.1:" + Proxy.getPort() + "/m3u8?url=" + URLEncoder.encode(target, StandardCharsets.UTF_8);
     }
 
     private boolean isPlaylist(String url, MediaType type) {

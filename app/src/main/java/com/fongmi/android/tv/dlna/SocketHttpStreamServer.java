@@ -167,11 +167,20 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
             return msg;
         }
 
+        private static final int MAX_BODY_BYTES = 64 * 1024;
+
         private void readBodyInto(InputStream is, StreamRequestMessage msg, Map<String, List<String>> headers) throws IOException {
             List<String> length = headers.getOrDefault("content-length", List.of());
             if (length == null || length.isEmpty()) return;
-            int len = Integer.parseInt(length.get(0).trim());
+            int len;
+            try {
+                len = Integer.parseInt(length.get(0).trim());
+            } catch (NumberFormatException e) {
+                throw new IOException("Invalid UPnP content-length");
+            }
+            // SSDP/UPnP control bodies are tiny; a huge declared length is an attack or a broken peer
             if (len <= 0) return;
+            if (len > MAX_BODY_BYTES) throw new IOException("UPnP body too large: " + len);
             byte[] body = new byte[len];
             int offset = 0, read;
             while (offset < len && (read = is.read(body, offset, len - offset)) != -1) offset += read;

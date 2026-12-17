@@ -12,8 +12,10 @@ import com.github.catvod.crawler.diagnostics.DiagnosticReport;
 import com.github.catvod.crawler.diagnostics.DiagnosticAccess;
 import com.github.catvod.crawler.diagnostics.DiagnosticCapture;
 import com.fongmi.android.tv.player.DiagnosticControls;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -168,9 +170,14 @@ public class DebugLogs implements Process {
         if (session.getParms().containsKey("afterSeq")) return incrementalStream(session);
         long version = DebugLogStore.version();
         boolean unchanged = version == paramLong(session, "v", -1);
-        String text = unchanged ? null : DebugLogStore.text();
-        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", "{\"enabled\":" + DebugLogStore.isEnabled() + ",\"size\":" + DebugLogStore.size() + ",\"bytes\":" + DebugLogStore.bytes() + ",\"version\":" + version + ",\"text\":" + (unchanged ? "null" : "\"" + json(text) + "\"") + "}");
-        return noCache(response, null);
+        JsonObject result = new JsonObject();
+        result.addProperty("enabled", DebugLogStore.isEnabled());
+        result.addProperty("size", DebugLogStore.size());
+        result.addProperty("bytes", DebugLogStore.bytes());
+        result.addProperty("version", version);
+        // Gson escapes control characters that raw spider output may contain
+        result.add("text", unchanged ? JsonNull.INSTANCE : new JsonPrimitive(DebugLogStore.text()));
+        return noCache(NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", result.toString()), null);
     }
 
     private Response incrementalStream(IHTTPSession session) {
@@ -400,11 +407,6 @@ public class DebugLogs implements Process {
             document.getElementById('info-toggle').onclick=()=>{const panel=document.getElementById('address-panel'),button=document.getElementById('info-toggle');panel.hidden=!panel.hidden;button.setAttribute('aria-expanded',!panel.hidden)};
             layoutSearch();updateFilterState();
             """;
-    }
-
-    private String json(String text) {
-        if (TextUtils.isEmpty(text)) return "";
-        return text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t");
     }
 
     private String escape(String text) {
