@@ -5,10 +5,27 @@ import com.google.gson.JsonParser;
 
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 
 public class DriveCheckServiceTest {
+
+    @Test
+    public void readAllCapsOversizedStreams() throws Exception {
+        byte[] oversized = new byte[64 * 1024];
+        byte[] capped = DriveCheckService.readAll(new ByteArrayInputStream(oversized), 4096);
+        assertEquals(4096, capped.length);
+    }
+
+    @Test
+    public void readAllKeepsStreamsUnderTheCapIntact() throws Exception {
+        byte[] payload = "hello drive check".getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(payload, DriveCheckService.readAll(new ByteArrayInputStream(payload), 4096));
+    }
 
     private static final String[] POSITIVE_METADATA = {
             "\"list\":[{\"fid\":\"file\"}]",

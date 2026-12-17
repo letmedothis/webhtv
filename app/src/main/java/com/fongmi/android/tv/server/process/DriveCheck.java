@@ -20,6 +20,8 @@ import fi.iki.elonen.NanoHTTPD.Response;
 
 public class DriveCheck implements Process {
 
+    private static final int MAX_ITEMS = 50;
+
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
         return url.startsWith("/pan/check");
@@ -35,6 +37,7 @@ public class DriveCheck implements Process {
             if (TextUtils.isEmpty(body)) body = session.getParms().get("body");
             DriveCheckRequest request = App.gson().fromJson(body, DriveCheckRequest.class);
             if (request == null || request.getItems().isEmpty()) return cors(error(Response.Status.BAD_REQUEST, 400, "items不能为空"), session);
+            if (request.getItems().size() > MAX_ITEMS) return cors(error(Response.Status.BAD_REQUEST, 400, "单次最多检测 " + MAX_ITEMS + " 条"), session);
             SpiderDebug.log("pan-check", "http /pan/check count=%s", request.getItems().size());
             return cors(json(Response.Status.OK, App.gson().toJson(DriveCheckService.get().check(request.getItems()))), session);
         } catch (Throwable e) {

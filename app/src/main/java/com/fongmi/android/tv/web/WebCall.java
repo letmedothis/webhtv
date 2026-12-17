@@ -105,11 +105,15 @@ public class WebCall {
         }
     }
 
+    private static final int DEFAULT_TIMEOUT_SECONDS = 30;
+    private static final int MAX_TIMEOUT_SECONDS = 30;
+
     private static int getTimeout(JsonObject payload) {
         try {
-            return Math.max(payload.get("timeout").getAsInt(), 1);
+            // page-controlled value: clamp instead of trusting arbitrarily long waits
+            return Math.min(Math.max(payload.get("timeout").getAsInt(), 1), MAX_TIMEOUT_SECONDS);
         } catch (Exception e) {
-            return 30;
+            return DEFAULT_TIMEOUT_SECONDS;
         }
     }
 

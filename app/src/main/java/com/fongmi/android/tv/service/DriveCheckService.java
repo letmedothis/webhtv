@@ -6,6 +6,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.drive.DriveCheckItem;
 import com.fongmi.android.tv.bean.drive.DriveCheckResponse;
 import com.fongmi.android.tv.bean.drive.DriveCheckResult;
+import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Prefers;
 import com.google.gson.JsonObject;
@@ -32,6 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -56,12 +58,15 @@ public class DriveCheckService {
     private static final String CACHE_KEY = "drive_check_cache";
     private static final int CACHE_LIMIT = 300;
     private static final int BATCH_SIZE = 10;
+    private static final long MAX_RESPONSE_BYTES = 2L * 1024 * 1024;
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final MediaType FORM = MediaType.parse("application/x-www-form-urlencoded; charset=utf-8");
 
     private final Map<String, DriveCheckResult> memory;
     private final Map<String, ActiveCall> inflight;
     private final OkHttpClient client;
+    private final ExecutorService executor;
+    private final AtomicBoolean flushPending;
 
     private static class Loader {
         static volatile DriveCheckService INSTANCE = new DriveCheckService();
@@ -89,6 +94,12 @@ public class DriveCheckService {
     public DriveCheckService() {
         this.memory = new ConcurrentHashMap<>();
         this.inflight = new HashMap<>();
+        this.flushPending = new AtomicBoolean();
+        this.executor = Executors.newFixedThreadPool(6, r -> {
+            Thread thread = new Thread(r, "pan-check");
+            thread.setDaemon(true);
+            return thread;
+        });
         this.client = new OkHttpClient.Builder()
                 .followRedirects(true)
                 .followSslRedirects(true)
@@ -112,17 +123,13 @@ public class DriveCheckService {
     }
 
     private void checkBatch(List<DriveCheckItem> items, DriveCheckResult[] results, int start, int end) {
-        ExecutorService executor = Executors.newFixedThreadPool(Math.max(1, end - start));
+        // batches share one service-lifetime pool instead of building and tearing down a pool per batch
         List<Future<?>> futures = new ArrayList<>();
-        try {
-            for (int index = start; index < end; index++) {
-                final int itemIndex = index;
-                futures.add(executor.submit(() -> results[itemIndex] = checkOneSafely(items.get(itemIndex))));
-            }
-            for (Future<?> future : futures) waitFuture(future);
-        } finally {
-            executor.shutdownNow();
+        for (int index = start; index < end; index++) {
+            final int itemIndex = index;
+            futures.add(executor.submit(() -> results[itemIndex] = checkOneSafely(items.get(itemIndex))));
         }
+        for (Future<?> future : futures) waitFuture(future);
     }
 
     private void waitFuture(Future<?> future) {
@@ -187,8 +194,8 @@ public class DriveCheckService {
         }
 
         if (cacheable) {
-            memory.put(key, checked);
-            saveCache();
+            remember(key, checked);
+            scheduleFlush();
         }
         SpiderDebug.log("pan-check", "result type=%s state=%s cacheable=%s url=%s summary=%s", diskType, checked.getState(), cacheable, normalized, checked.getSummary());
         synchronized (inflight) {
@@ -557,7 +564,7 @@ public class DriveCheckService {
         long start = System.currentTimeMillis();
         SpiderDebug.log("pan-check-net", "%s %s", verb, url);
         try (Response response = client.newCall(request).execute()) {
-            byte[] raw = response.body() == null ? new byte[0] : readAll(response.body().byteStream());
+            byte[] raw = response.body() == null ? new byte[0] : readAll(response.body().byteStream(), MAX_RESPONSE_BYTES);
             byte[] decoded = decode(response.header("Content-Encoding"), raw);
             SpiderDebug.log("pan-check-net", "%s %s -> %s raw=%s decoded=%s in %sms", verb, url, response.code(), raw.length, decoded.length, System.currentTimeMillis() - start);
             return new HttpResult(response.code(), new String(decoded, StandardCharsets.UTF_8));
@@ -569,6 +576,32 @@ public class DriveCheckService {
         return ("115".equals(diskType) ? "115:v2" : diskType) + "|" + normalized;
     }
 
+    /** Memory cache shares the persistence limit; evict least-recently-checked entries beyond it. */
+    private void remember(String key, DriveCheckResult checked) {
+        memory.put(key, checked);
+        while (memory.size() > CACHE_LIMIT) {
+            String oldest = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, DriveCheckResult> entry : memory.entrySet()) {
+                long at = entry.getValue().getCheckedAt();
+                if (at < oldestAt) {
+                    oldestAt = at;
+                    oldest = entry.getKey();
+                }
+            }
+            if (oldest == null) break;
+            memory.remove(oldest);
+        }
+    }
+
+    /** One debounced flush per burst instead of a full serialize+disk write per checked link. */
+    private void scheduleFlush() {
+        flushPending.set(true);
+        Task.schedule(() -> {
+            if (flushPending.compareAndSet(true, false)) saveCache();
+        }, 2, TimeUnit.SECONDS);
+    }
+
     private DriveCheckResult getCached(String key) {
         DriveCheckResult result = memory.get(key);
         if (result == null) return null;
@@ -578,7 +611,7 @@ public class DriveCheckService {
             return capped;
         }
         memory.remove(key);
-        saveCache();
+        scheduleFlush();
         return null;
     }
 
@@ -684,11 +717,22 @@ public class DriveCheckService {
     }
 
     private static byte[] readAll(InputStream input) throws Exception {
+        return readAll(input, Long.MAX_VALUE);
+    }
+
+    static byte[] readAll(InputStream input, long maxBytes) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (InputStream stream = input) {
             byte[] buffer = new byte[8192];
             int read;
-            while ((read = stream.read(buffer)) != -1) out.write(buffer, 0, read);
+            while ((read = stream.read(buffer)) != -1) {
+                if (out.size() + read > maxBytes) {
+                    int remaining = (int) Math.max(0, maxBytes - out.size());
+                    if (remaining > 0) out.write(buffer, 0, remaining);
+                    break;
+                }
+                out.write(buffer, 0, read);
+            }
         }
         return out.toByteArray();
     }

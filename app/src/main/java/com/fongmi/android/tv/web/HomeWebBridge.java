@@ -35,6 +35,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 public class HomeWebBridge {
@@ -57,9 +59,22 @@ public class HomeWebBridge {
         this.inlineResults = new ConcurrentHashMap<>();
     }
 
+    /**
+     * Long-running bridge calls (network requests, pan checks) get their own bounded
+     * pool so they can never starve the shared 5-thread Task pool that playback,
+     * remote polling and site loading depend on.
+     */
+    private static final ExecutorService NET_POOL = Executors.newFixedThreadPool(3, r -> {
+        Thread thread = new Thread(r, "webhome-bridge-net");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     @JavascriptInterface
     public void invoke(String requestId, String method, String payload) {
-        Task.execute(() -> handle(requestId, method, WebCall.object(payload)));
+        Runnable task = () -> handle(requestId, method, WebCall.object(payload));
+        if ("net.request".equals(method) || "pan.check".equals(method)) NET_POOL.execute(task);
+        else Task.execute(task);
     }
 
     @JavascriptInterface
