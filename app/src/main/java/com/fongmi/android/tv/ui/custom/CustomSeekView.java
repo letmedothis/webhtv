@@ -224,6 +224,8 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
     }
 
     private void seekToTimeBarPosition(long positionMs) {
+        // player stays null when the MediaController never connected
+        if (player == null) return;
         beginPendingSeek(positionMs);
         player.seekTo(positionMs);
         updateProgress();

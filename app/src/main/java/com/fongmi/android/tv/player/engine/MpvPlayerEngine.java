@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
@@ -21,6 +22,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.player.AudioPlaybackDiagnostics;
+import com.fongmi.android.tv.player.PlaybackLivePolicy;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlaybackRoute;
 import com.fongmi.android.tv.player.PlaybackResourceClassifier;
@@ -208,12 +210,17 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public boolean isLive() {
-        return player.getDuration() < TimeUnit.MINUTES.toMillis(1) || player.isCurrentMediaItemLive();
+        return PlaybackLivePolicy.isLive(player.isCurrentMediaItemLive(), windowDynamic(), player.getDuration());
     }
 
     @Override
     public boolean isVod() {
-        return player.getDuration() > TimeUnit.MINUTES.toMillis(1) && !player.isCurrentMediaItemLive();
+        return PlaybackLivePolicy.isVod(player.isCurrentMediaItemLive(), windowDynamic(), player.getDuration());
+    }
+
+    private boolean windowDynamic() {
+        Timeline timeline = player.getCurrentTimeline();
+        return !timeline.isEmpty() && timeline.getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window()).isDynamic;
     }
 
     @Override

@@ -401,7 +401,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             getSeekView().setPlayer(mController);
             onControllerReady(mController);
             mController.addListener(this);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            // silently swallowed, this left seekToTimeBarPosition dereferencing a null player
+            SpiderDebug.log("playback-flow", e);
         }
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "controller connected cost=%dms key=%s", System.currentTimeMillis() - start, getPlaybackKey());
     }

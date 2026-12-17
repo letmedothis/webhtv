@@ -339,8 +339,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void release() {
+        // idempotent: teardown already ran, touching cleared fields here would NPE
+        if (engine == null) return;
         prepareSeq++;
         lutApplySeq++;
+        stopParse();
         prepareTerminalRelease();
         resetNetworkProtectionSession("release");
         clearExoDecoderResourceRecovery(true);
@@ -631,7 +634,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getPosition() {
-        return player.getCurrentPosition();
+        return player == null ? 0 : player.getCurrentPosition();
     }
 
     public long getBufferedDuration() {
@@ -1231,11 +1234,13 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void play() {
+        if (isReleased()) return;
         startNativeAudioSession(true);
         player.play();
     }
 
     public void pause() {
+        if (isReleased()) return;
         invalidatePlaybackProfileAssessments(
                 PlaybackProfileAbCoordinator.InvalidationReason.PAUSED);
         player.pause();
@@ -1245,7 +1250,7 @@ public class PlayerManager implements ParseCallback {
     public void stop() {
         stopNativeAudioSession();
         clearDanmaku("stop");
-        engine.stop();
+        if (!isReleased()) engine.stop();
         stopParse();
     }
 
@@ -1253,6 +1258,7 @@ public class PlayerManager implements ParseCallback {
         stopNativeAudioSession();
         clearDanmaku("clear_media_items");
         mpvAutoGpuPinnedForSession = false;
+        if (player == null) return;
         player.clearMediaItems();
     }
 
@@ -1265,6 +1271,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void seekTo(long time) {
+        if (isReleased()) return;
         long now = SystemClock.elapsedRealtime();
         invalidatePlaybackProfileAssessments(
                 PlaybackProfileAbCoordinator.InvalidationReason.USER_SEEK);
@@ -1371,6 +1378,7 @@ public class PlayerManager implements ParseCallback {
         prepareSeq++;
         resetLutRuntimeState("switch_decode_fresh", true);
         stopNativeAudioSession();
+        stopParse();
         engine.release();
         spec = freshSpec;
         bindPlaybackTrace();
@@ -1442,6 +1450,7 @@ public class PlayerManager implements ParseCallback {
         prepareSeq++;
         resetLutRuntimeState("switch_player_fresh", true);
         stopNativeAudioSession();
+        stopParse();
         engine.release();
         playerType = type;
         PlayerSetting.putPlayer(type);
@@ -1511,6 +1520,7 @@ public class PlayerManager implements ParseCallback {
         prepareSeq++;
         resetLutRuntimeState("switch_player", true);
         stopNativeAudioSession();
+        stopParse();
         engine.release();
         playerType = type;
         if (persist) {
@@ -1519,6 +1529,8 @@ public class PlayerManager implements ParseCallback {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player type=%d persist=%s position=%d spec=%s", type, persist, position, debugSpec());
         engine = buildEngine(playerType, decode);
         player = engine.getPlayer();
+        // the previous engine's output verdict must not suppress the next engine's auto probe
+        resetMpvOutputRuntime();
         // A Surface used by a CPU renderer stays connected after decoder release.
         // A different player needs a new Surface before its GPU/codec can connect.
         callback.onPlayerRebuild(player, true);
@@ -5139,6 +5151,8 @@ public class PlayerManager implements ParseCallback {
     public void start(PlaySpec spec, long timeout, boolean playWhenReady, long positionMs) {
         endPlaybackTelemetrySession("replace-start");
         prepareIjkRuntimeForUserPlayback();
+        // a slow in-flight parse for the previous item must not hijack the new one
+        stopParse();
         clearPendingSwitchRestore();
         clearDanmaku("start");
         this.spec = spec;
@@ -6150,6 +6164,8 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
+        // stale callbacks from a stopped job belong to a superseded item
+        if (parseJob == null) return;
         if (!TextUtils.isEmpty(from)) Notify.show(ResUtil.getString(R.string.parse_from, from));
         playbackTrace.mark(PlaybackTrace.Stage.PARSE_COMPLETE, "headers=" + (headers == null ? 0 : headers.size()));
         PlaybackTrace.log("player", playbackTrace.current(), "parseSuccess from=%s url=%s headers=%s", from, summarizeUrl(url), headers == null ? 0 : headers.size());
@@ -6162,6 +6178,7 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseError() {
+        if (parseJob == null) return;
         if (pendingIjkRuntimeFallbackReparse) {
             ijkRuntimeProfileController.onSwitchStartFailed(
                     playbackAutoSession, System.currentTimeMillis());

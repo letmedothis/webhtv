@@ -15,6 +15,8 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
+
+import com.fongmi.android.tv.player.PlaybackLivePolicy;
 import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.ExoPlayer;
 
@@ -566,12 +568,17 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public boolean isLive() {
-        return player.getDuration() < TimeUnit.MINUTES.toMillis(1) || player.isCurrentMediaItemLive();
+        return PlaybackLivePolicy.isLive(player.isCurrentMediaItemLive(), windowDynamic(), player.getDuration());
     }
 
     @Override
     public boolean isVod() {
-        return player.getDuration() > TimeUnit.MINUTES.toMillis(1) && !player.isCurrentMediaItemLive();
+        return PlaybackLivePolicy.isVod(player.isCurrentMediaItemLive(), windowDynamic(), player.getDuration());
+    }
+
+    private boolean windowDynamic() {
+        Timeline timeline = player.getCurrentTimeline();
+        return !timeline.isEmpty() && timeline.getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window()).isDynamic;
     }
 
     @Override
