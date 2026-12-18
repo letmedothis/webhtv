@@ -81,7 +81,7 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         LocalService<DLNAAvTransportImpl> avTransport = createAvTransport();
         LocalService<ConnectionManagerService> connManager = createConnectionManager();
         LocalService<DLNARenderingControlImpl> renderControl = createRenderingControl();
-        DeviceIdentity identity = new DeviceIdentity(new UDN(UUID.nameUUIDFromBytes((Build.MANUFACTURER + Build.MODEL + "-MediaRenderer").getBytes(StandardCharsets.UTF_8))));
+        DeviceIdentity identity = new DeviceIdentity(new UDN(UUID.nameUUIDFromBytes((Build.MANUFACTURER + Build.MODEL + "-" + Util.getAndroidId() + "-MediaRenderer").getBytes(StandardCharsets.UTF_8))));
         UDADeviceType type = new UDADeviceType("MediaRenderer", 1);
         DeviceDetails details = new DeviceDetails(Util.getDeviceName(), new ManufacturerDetails(Build.MANUFACTURER), new ModelDetails(Build.MODEL, "DLNA Renderer", "1.0"));
         try {

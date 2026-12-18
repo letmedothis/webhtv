@@ -23,7 +23,11 @@ import org.jupnp.support.model.item.VideoItem;
 
 import java.util.Locale;
 
-public record DLNACast(CastVideo video, Runnable runnable) {
+public record DLNACast(CastVideo video, Runnable runnable, Runnable failure) {
+
+    public DLNACast {
+        if (failure == null) failure = () -> {};
+    }
 
     public void cast(Device item) {
         DLNACastManager mgr = DLNACastManager.get();
@@ -32,7 +36,10 @@ public record DLNACast(CastVideo video, Runnable runnable) {
         if (service != null && control != null) {
             control.execute(uriAction(control, service));
         } else {
-            App.post(() -> Notify.show(R.string.device_offline));
+            App.post(() -> {
+                failure.run();
+                Notify.show(R.string.device_offline);
+            });
         }
     }
 
@@ -57,7 +64,10 @@ public record DLNACast(CastVideo video, Runnable runnable) {
 
             @Override
             public void failure(ActionInvocation i, UpnpResponse r, String msg) {
-                App.post(() -> Notify.show(msg));
+                App.post(() -> {
+                    failure.run();
+                    Notify.show(msg);
+                });
             }
         };
     }
@@ -66,18 +76,21 @@ public record DLNACast(CastVideo video, Runnable runnable) {
         return new Play(service) {
             @Override
             public void success(ActionInvocation i) {
-                if (video.position() > 0) control.execute(seekAction(service));
+                if (video.position() > 0) control.execute(seekAction(control, service, 0));
                 App.post(runnable);
             }
 
             @Override
             public void failure(ActionInvocation i, UpnpResponse r, String msg) {
-                App.post(() -> Notify.show(msg));
+                App.post(() -> {
+                    failure.run();
+                    Notify.show(msg);
+                });
             }
         };
     }
 
-    private Seek seekAction(RemoteService service) {
+    private Seek seekAction(ControlPoint control, RemoteService service, int attempt) {
         return new Seek(service, SeekMode.REL_TIME, formatMs(video.position())) {
             @Override
             public void success(ActionInvocation i) {
@@ -85,6 +98,8 @@ public record DLNACast(CastVideo video, Runnable runnable) {
 
             @Override
             public void failure(ActionInvocation i, UpnpResponse r, String m) {
+                // Renderers may still be TRANSITIONING right after Play; retry once so the resume position is not silently lost
+                if (attempt == 0) App.post(() -> control.execute(seekAction(control, service, 1)), 1000);
             }
         };
     }

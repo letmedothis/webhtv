@@ -12,7 +12,7 @@ import com.fongmi.android.tv.service.DLNACastService;
 
 import org.jupnp.android.AndroidUpnpService;
 import org.jupnp.controlpoint.ControlPoint;
-import org.jupnp.model.message.header.STAllHeader;
+import org.jupnp.model.message.header.UDAServiceTypeHeader;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.types.UDADeviceType;
@@ -20,13 +20,17 @@ import org.jupnp.model.types.UDAServiceType;
 import org.jupnp.registry.DefaultRegistryListener;
 import org.jupnp.registry.Registry;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
 public class DLNACastManager extends DefaultRegistryListener implements ServiceConnection {
 
     private static final UDADeviceType RENDERER_TYPE = new UDADeviceType("MediaRenderer", 1);
     private static final UDAServiceType AVT_TYPE = new UDAServiceType("AVTransport", 1);
+
+    private final List<Device> cached = new CopyOnWriteArrayList<>();
 
     private AndroidUpnpService upnpService;
     private DeviceListener deviceListener;
@@ -37,7 +41,11 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
 
     @Override
     public void remoteDeviceAdded(Registry registry, RemoteDevice device) {
-        if (device.getType().implementsVersion(RENDERER_TYPE)) notifyAdded(Device.get(device));
+        if (device.getType() == null || !device.getType().implementsVersion(RENDERER_TYPE)) return;
+        Device bean = Device.get(device);
+        cached.removeIf(d -> d.getUuid().equals(bean.getUuid()));
+        cached.add(bean);
+        notifyAdded(bean);
     }
 
     @Override
@@ -46,7 +54,10 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
 
     @Override
     public void remoteDeviceRemoved(Registry registry, RemoteDevice device) {
-        if (device.getType().implementsVersion(RENDERER_TYPE)) notifyRemoved(Device.get(device));
+        if (device.getType() == null || !device.getType().implementsVersion(RENDERER_TYPE)) return;
+        String uuid = device.getIdentity().getUdn().getIdentifierString();
+        cached.removeIf(d -> d.getUuid().equals(uuid));
+        notifyRemoved(Device.get(device));
     }
 
     @Override
@@ -78,7 +89,15 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     }
 
     public void search() {
-        if (upnpService != null) upnpService.getControlPoint().search(new STAllHeader());
+        if (upnpService != null) upnpService.getControlPoint().search(new UDAServiceTypeHeader(AVT_TYPE));
+    }
+
+    public List<Device> getCached() {
+        return new ArrayList<>(cached);
+    }
+
+    public void clearCached() {
+        cached.clear();
     }
 
     public List<Device> getRegistered() {

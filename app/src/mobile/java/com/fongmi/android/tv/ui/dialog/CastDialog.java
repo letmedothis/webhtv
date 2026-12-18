@@ -23,6 +23,7 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.databinding.DialogDeviceBinding;
+import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.dlna.DLNACast;
 import com.fongmi.android.tv.dlna.DLNACastManager;
 import com.fongmi.android.tv.server.Server;
@@ -31,6 +32,7 @@ import com.fongmi.android.tv.ui.adapter.DeviceAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ScanTask;
+import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Util;
@@ -45,21 +47,20 @@ import okhttp3.Response;
 
 public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.OnClickListener, ScanTask.Listener, DLNACastManager.DeviceListener, Callback {
 
-    private final FormBody.Builder body;
     private final OkHttpClient client;
 
     private DialogDeviceBinding binding;
     private DeviceAdapter adapter;
     private ScanTask scanTask;
     private CastVideo video;
+    private History history;
+    private FormBody.Builder body;
     private boolean historyReady;
+    private boolean casting;
     private boolean fm;
 
     public CastDialog() {
         scanTask = new ScanTask(this);
-        body = new FormBody.Builder();
-        body.add("device", Device.get().toString());
-        body.add("config", Config.vod().toString());
         client = OkHttp.client(Constant.TIMEOUT_SYNC);
     }
 
@@ -69,13 +70,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     public CastDialog history(History history) {
         if (history == null || TextUtils.isEmpty(history.getVodId())) return this;
-        String id = history.getVodId();
-        String fd = history.getVodId();
-        if (fd.startsWith("/")) fd = Server.get().getAddress() + "/file" + fd.replace(Path.rootPath(), "");
-        if (fd.startsWith("file")) fd = Server.get().getAddress() + "/" + fd.replace(Path.rootPath(), "").replace("://", "");
-        if (fd.contains("127.0.0.1")) fd = fd.replace("127.0.0.1", Util.getIp());
-        body.add("history", history.toString().replace(id, fd));
-        historyReady = true;
+        this.history = history;
         return this;
     }
 
@@ -106,6 +101,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
         DLNACastManager.get().setDeviceListener(this);
         setRecyclerView();
         getDevice();
+        if (history != null) Task.execute(this::initBody);
     }
 
     @Override
@@ -126,7 +122,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     private void getDevice() {
         adapter.setItems(Device.getAll(), () -> {
-            adapter.sort(DLNACastManager.get().getRegistered(), this::setRecyclerVisible);
+            adapter.sort(DLNACastManager.get().getCached(), this::setRecyclerVisible);
             if (adapter.getItemCount() == 0) onRefresh();
             else DLNACastManager.get().search();
         });
@@ -138,10 +134,29 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     private void onRefresh() {
         adapter.clear(() -> {
-            Device.delete();
+            DLNACastManager.get().clearCached();
             if (fm) scanTask.start();
             DLNACastManager.get().search();
-            adapter.sort(DLNACastManager.get().getRegistered(), this::setRecyclerVisible);
+        });
+    }
+
+    private void initBody() {
+        String id = history.getVodId();
+        String fd = id;
+        if (fd.startsWith("/")) fd = Server.get().getAddress() + "/file" + fd.replace(Path.rootPath(), "");
+        if (fd.startsWith("file")) fd = Server.get().getAddress() + "/" + fd.replace(Path.rootPath(), "").replace("://", "");
+        if (fd.contains("127.0.0.1")) fd = fd.replace("127.0.0.1", Util.getIp());
+        String[] parts = history.getKey().split(AppDatabase.SYMBOL);
+        if (parts.length > 1) parts[1] = fd;
+        History item = App.gson().fromJson(history.toString(), History.class);
+        item.setKey(String.join(AppDatabase.SYMBOL, parts));
+        FormBody.Builder builder = new FormBody.Builder();
+        builder.add("device", Device.get().toString());
+        builder.add("config", Config.vod().toString());
+        builder.add("history", item.toString());
+        App.post(() -> {
+            body = builder;
+            historyReady = true;
         });
     }
 
@@ -169,27 +184,38 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     public void onFailure(@NonNull Call call, @NonNull IOException e) {
-        App.post(() -> Notify.show(e.getMessage()));
+        App.post(() -> {
+            casting = false;
+            Notify.show(e.getMessage());
+        });
     }
 
     @Override
     public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
         try (Response res = response) {
             if (res.body().string().equals("OK")) App.post(this::onCasted);
-            else App.post(() -> Notify.show(R.string.device_offline));
+            else App.post(() -> {
+                casting = false;
+                Notify.show(R.string.device_offline);
+            });
         }
     }
 
     @Override
     public void onItemClick(Device item) {
+        if (casting) return;
+        casting = true;
+        Notify.show(R.string.cast_connecting);
         if (item.isDLNA()) {
             if (video == null || TextUtils.isEmpty(video.url())) {
+                casting = false;
                 Notify.show(R.string.cast_not_ready);
                 return;
             }
-            new DLNACast(video, this::onCasted).cast(item);
+            new DLNACast(video, this::onCasted, () -> casting = false).cast(item);
         } else {
-            if (!historyReady) {
+            if (!historyReady || body == null) {
+                casting = false;
                 Notify.show(R.string.cast_not_ready);
                 return;
             }
@@ -208,6 +234,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
         DLNACastManager.get().setDeviceListener(null);
         DLNACastManager.get().release(requireActivity());
         scanTask.stop();
+        casting = false;
     }
 
     private final ActivityResultLauncher<Intent> launcher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
