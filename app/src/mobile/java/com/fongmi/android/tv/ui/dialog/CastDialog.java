@@ -134,9 +134,10 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     private void onRefresh() {
         adapter.clear(() -> {
-            DLNACastManager.get().clearCached();
+            DLNACastManager.get().refreshCache();
             if (fm) scanTask.start();
             DLNACastManager.get().search();
+            adapter.sort(DLNACastManager.get().getRegistered(), this::setRecyclerVisible);
         });
     }
 
@@ -161,8 +162,10 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     }
 
     private void onCasted() {
-        ((CastDialog.Listener) requireActivity()).onCasted();
-        dismiss();
+        // Cast completion can arrive after the user has closed the dialog
+        Activity activity = getActivity();
+        if (activity instanceof CastDialog.Listener listener) listener.onCasted();
+        if (isAdded()) dismiss();
     }
 
     @Override

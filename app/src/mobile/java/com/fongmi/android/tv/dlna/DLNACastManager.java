@@ -20,17 +20,19 @@ import org.jupnp.model.types.UDAServiceType;
 import org.jupnp.registry.DefaultRegistryListener;
 import org.jupnp.registry.Registry;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 public class DLNACastManager extends DefaultRegistryListener implements ServiceConnection {
 
     private static final UDADeviceType RENDERER_TYPE = new UDADeviceType("MediaRenderer", 1);
     private static final UDAServiceType AVT_TYPE = new UDAServiceType("AVTransport", 1);
+    private static final long CACHE_TTL = TimeUnit.MINUTES.toMillis(2);
 
-    private final List<Device> cached = new CopyOnWriteArrayList<>();
+    private final Map<String, Cached> cached = new ConcurrentHashMap<>();
 
     private AndroidUpnpService upnpService;
     private DeviceListener deviceListener;
@@ -43,8 +45,7 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     public void remoteDeviceAdded(Registry registry, RemoteDevice device) {
         if (device.getType() == null || !device.getType().implementsVersion(RENDERER_TYPE)) return;
         Device bean = Device.get(device);
-        cached.removeIf(d -> d.getUuid().equals(bean.getUuid()));
-        cached.add(bean);
+        cached.put(bean.getUuid(), new Cached(bean, App.time()));
         notifyAdded(bean);
     }
 
@@ -55,9 +56,9 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     @Override
     public void remoteDeviceRemoved(Registry registry, RemoteDevice device) {
         if (device.getType() == null || !device.getType().implementsVersion(RENDERER_TYPE)) return;
-        String uuid = device.getIdentity().getUdn().getIdentifierString();
-        cached.removeIf(d -> d.getUuid().equals(uuid));
-        notifyRemoved(Device.get(device));
+        Device bean = Device.get(device);
+        cached.remove(bean.getUuid());
+        notifyRemoved(bean);
     }
 
     @Override
@@ -92,12 +93,19 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
         if (upnpService != null) upnpService.getControlPoint().search(new UDAServiceTypeHeader(AVT_TYPE));
     }
 
+    // The registry does not outlive the dialog, so a device that went offline meanwhile never says goodbye
     public List<Device> getCached() {
-        return new ArrayList<>(cached);
+        long deadline = App.time() - CACHE_TTL;
+        cached.values().removeIf(c -> c.time() < deadline);
+        return cached.values().stream().map(Cached::device).toList();
     }
 
-    public void clearCached() {
+    // A refresh starts over: keep only what the live registry still knows
+    public void refreshCache() {
+        List<Device> registered = getRegistered();
         cached.clear();
+        long now = App.time();
+        for (Device device : registered) cached.put(device.getUuid(), new Cached(device, now));
     }
 
     public List<Device> getRegistered() {
@@ -131,6 +139,9 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
         void onDeviceAdded(Device device);
 
         void onDeviceRemoved(Device device);
+    }
+
+    private record Cached(Device device, long time) {
     }
 
     private static class Loader {

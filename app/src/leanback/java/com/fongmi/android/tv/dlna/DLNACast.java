@@ -76,8 +76,9 @@ public record DLNACast(CastVideo video, Runnable runnable, Runnable failure) {
         return new Play(service) {
             @Override
             public void success(ActionInvocation i) {
+                // The dialog releases the control point on close, so finish the resume seek before closing it
                 if (video.position() > 0) control.execute(seekAction(control, service, 0));
-                App.post(runnable);
+                else App.post(runnable);
             }
 
             @Override
@@ -94,14 +95,21 @@ public record DLNACast(CastVideo video, Runnable runnable, Runnable failure) {
         return new Seek(service, SeekMode.REL_TIME, formatMs(video.position())) {
             @Override
             public void success(ActionInvocation i) {
+                App.post(runnable);
             }
 
             @Override
             public void failure(ActionInvocation i, UpnpResponse r, String m) {
-                // Renderers may still be TRANSITIONING right after Play; retry once so the resume position is not silently lost
-                if (attempt == 0) App.post(() -> control.execute(seekAction(control, service, 1)), 1000);
+                // Renderers often reject a seek while still TRANSITIONING right after Play; retry once
+                if (attempt == 0) App.post(() -> retrySeek(control, service), 1000);
+                else App.post(runnable);
             }
         };
+    }
+
+    private void retrySeek(ControlPoint control, RemoteService service) {
+        if (DLNACastManager.get().getControlPoint() != control) return;
+        control.execute(seekAction(control, service, 1));
     }
 
     private String formatMs(long ms) {
