@@ -159,7 +159,9 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         SpiderDebug.log("startup", "home first frame cost=%sms", System.currentTimeMillis() - App.time());
         App.post(this::initConfig, 80);
         App.post(() -> PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this)), 1800);
-        App.post(() -> DLNARendererService.start(this), 2500);
+        App.post(() -> {
+            if (Setting.isRenderer()) DLNARendererService.start(this);
+        }, 2500);
     }
 
     private void runAfterFirstFrame(Runnable runnable) {

@@ -353,6 +353,14 @@ public class Setting {
         Prefers.put("incognito", incognito);
     }
 
+    public static boolean isRenderer() {
+        return Prefers.getBoolean("renderer", true);
+    }
+
+    public static void putRenderer(boolean renderer) {
+        Prefers.put("renderer", renderer);
+    }
+
     public static int getLanguage() {
         int language = Prefers.getInt("language", LANGUAGE_FOLLOW_SYSTEM);
         return isLanguage(language) ? language : LANGUAGE_FOLLOW_SYSTEM;
